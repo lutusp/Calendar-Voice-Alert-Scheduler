@@ -1,0 +1,14 @@
+# Python packages (pip install)
+piper-tts>=1.4.0          -- offline neural TTS engine (local, no internet needed)
+Flask>=3.0                 -- required by piper-tts HTTP server
+Werkzeug>=3.0              -- WSGI server used by piper-tts
+
+# System tools (at least one required for desktop audio playback)
+#   aplay   -- ALSA audio player (primary, ships with alsa-utils)
+#   paplay  -- PulseAudio player (fallback if no aplay)
+#
+# The desktop_audio module tries aplay → paplay → pygame.mixer in order.
+# alsa-utils is preinstalled on most Ubuntu/Debian systems.
+
+# No pip packages needed for the server itself — uses Python stdlib
+# (http.server, sqlite3, json, threading, urllib).

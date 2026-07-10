@@ -1,0 +1,3 @@
+python_source/database/*
+*.code-workspace
+errors.log

@@ -1,0 +1,1387 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calendar Alert Scheduler</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🕰️</text></svg>">
+    <style>
+        /* ── CSS Variables (theming) ─────────────────────────── */
+        :root {
+            --bg: #f4f6f9;
+            --surface: #ffffff;
+            --surface-alt: #f9fafb;
+            --text: #1a1a2e;
+            --text-secondary: #6b7280;
+            --border: #e5e7eb;
+            --primary: #4f46e5;
+            --primary-hover: #4338ca;
+            --danger: #ef4444;
+            --danger-hover: #dc2626;
+            --success: #10b981;
+            --warning: #f59e0b;
+            --shadow: 0 1px 3px rgba(0,0,0,0.1), 0 1px 2px rgba(0,0,0,0.06);
+            --shadow-lg: 0 10px 15px -3px rgba(0,0,0,0.1);
+            --radius: 12px;
+            --radius-sm: 8px;
+        }
+        [data-theme="dark"] {
+            --bg: #111827;
+            --surface: #1f2937;
+            --surface-alt: #1a2332;
+            --text: #f3f4f6;
+            --text-secondary: #9ca3af;
+            --border: #374151;
+            --primary: #6366f1;
+            --primary-hover: #818cf8;
+            --shadow: 0 1px 3px rgba(0,0,0,0.4);
+            --shadow-lg: 0 10px 15px -3px rgba(0,0,0,0.5);
+        }
+
+        /* ── Reset & Base ───────────────────────────────────── */
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            transition: background 0.3s, color 0.3s;
+        }
+
+        /* ── Layout ─────────────────────────────────────────── */
+        .app-container {
+            max-width: 100%;
+            width: 100%;
+            margin: 0;
+            padding: 1rem 0.5rem;
+        }
+        .header {
+            text-align: center;
+            margin-bottom: 1rem;
+        }
+        .header h1 {
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: var(--text);
+            margin-bottom: 0.25rem;
+        }
+        .datetime {
+            font-size: 2.5rem;
+            font-weight: 300;
+            color: var(--primary);
+            letter-spacing: -0.02em;
+        }
+        .datetime .date-line {
+            font-size: 1.1rem;
+            color: var(--text-secondary);
+            margin-top: 0.25rem;
+        }
+
+        /* ── Toolbar ────────────────────────────────────────── */
+        .toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.25rem;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+        }
+        .toolbar-left { display: flex; align-items: center; gap: 0.75rem; }
+        .toolbar-right { display: flex; align-items: center; gap: 0.75rem; }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            padding: 0.5rem 1rem;
+            border: none;
+            border-radius: var(--radius-sm);
+            font-size: 0.875rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-primary { background: var(--primary); color: #fff; }
+        .btn-primary:hover { background: var(--primary-hover); }
+        .btn-danger { background: var(--danger); color: #fff; }
+        .btn-danger:hover { background: var(--danger-hover); }
+        .btn-danger:disabled { background: #9ca3af; cursor: not-allowed; opacity: 0.5; }
+        .btn-ghost {
+            background: transparent;
+            color: var(--text-secondary);
+            border: 1px solid var(--border);
+        }
+        .btn-ghost:hover { background: var(--surface-alt); color: var(--text); }
+        .btn-sm { padding: 0.3rem 0.6rem; font-size: 0.8rem; }
+        .btn-icon {
+            background: none;
+            border: none;
+            cursor: pointer;
+            color: var(--text-secondary);
+            font-size: 1.1rem;
+            padding: 0.3rem;
+            border-radius: 4px;
+            transition: all 0.2s;
+        }
+        .btn-icon:hover { color: var(--text); background: var(--surface-alt); }
+        .btn-edit { color: var(--primary); }
+        .btn-duplicate { color: var(--warning); }
+        .btn-delete { color: var(--danger); }
+
+        /* ── Sound indicator ────────────────────────────────── */
+        .sound-indicator {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            padding: 0.35rem 0.75rem;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.3s;
+            user-select: none;
+        }
+        .sound-indicator.can-play {
+            background: rgba(16, 185, 129, 0.15);
+            color: var(--success);
+        }
+        .sound-indicator.cannot-play {
+            background: rgba(239, 68, 68, 0.15);
+            color: var(--danger);
+        }
+        .sound-dot {
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+        }
+        .can-play .sound-dot { background: var(--success); }
+        .cannot-play .sound-dot { background: var(--danger); }
+
+        /* ── Browser count ──────────────────────────────────── */
+        .browser-count {
+            display: inline-flex;
+            align-items: center;
+            padding: 0.35rem 0.75rem;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            font-weight: 500;
+            margin-left: 0.5rem;
+            background: rgba(99, 102, 241, 0.15);
+            color: var(--info, #6366f1);
+            transition: all 0.3s;
+        }
+        .browser-count.empty {
+            background: rgba(107, 114, 128, 0.15);
+            color: #6b7280;
+        }
+
+        /* ── Once date fields ─────────────────────────────────── */
+        .date-error {
+            display: block;
+            color: var(--danger);
+            font-size: 0.8rem;
+            margin-top: 0.3rem;
+            font-weight: 500;
+        }
+
+        /* ── Table ──────────────────────────────────────────── */
+        .table-container {
+            background: var(--surface);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+            overflow: hidden;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th {
+            text-align: left;
+            padding: 0.85rem 1rem;
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-secondary);
+            background: var(--surface-alt);
+            border-bottom: 1px solid var(--border);
+        }
+        td {
+            padding: 0.85rem 1rem;
+            border-bottom: 1px solid var(--border);
+            font-size: 0.9rem;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        td.alarm-name,
+        td.alarm-days,
+        td.alarm-announcement {
+            max-width: 200px;
+        }
+        tr:last-child td { border-bottom: none; }
+        tr:hover td { background: var(--surface-alt); }
+        tr.disabled td { opacity: 0.5; }
+
+        .alarm-name { font-weight: 600; }
+        .alarm-type-badge {
+            display: inline-block;
+            padding: 0.15rem 0.55rem;
+            border-radius: 12px;
+            font-size: 0.7rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+        .badge-daily { background: rgba(79,70,229,0.12); color: var(--primary); }
+        .badge-weekly { background: rgba(245,158,11,0.12); color: var(--warning); }
+        .badge-monthly { background: rgba(16,185,129,0.12); color: var(--success); }
+        .badge-once { background: rgba(239,68,68,0.12); color: var(--danger); }
+        .alarm-time { font-variant-numeric: tabular-nums; font-weight: 500; }
+        .alarm-days { color: var(--text-secondary); font-size: 0.82rem; }
+        .alarm-date { font-variant-numeric: tabular-nums; font-weight: 500; font-size: 0.82rem; }
+
+        /* ── Action buttons row ─────────────────────────────── */
+        .alarm-actions { display: flex; gap: 0.3rem; align-items: center; }
+
+        /* ── Activate checkbox ──────────────────────────────── */
+        .activate-check {
+            display: inline-block;
+        }
+        .activate-check input[type="checkbox"] {
+            width: 20px;
+            height: 20px;
+            cursor: pointer;
+            accent-color: var(--success);
+            vertical-align: middle;
+        }
+
+        /* ── Modal ──────────────────────────────────────────── */
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.4);
+            z-index: 1000;
+            justify-content: center;
+            align-items: center;
+        }
+        .modal-overlay.active { display: flex; }
+        .modal {
+            background: var(--surface);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow-lg);
+            padding: 1.75rem;
+            width: 95%;
+            max-width: 900px;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+        .modal h2 {
+            font-size: 1.15rem;
+            margin-bottom: 1.25rem;
+        }
+        .form-group {
+            margin-bottom: 1rem;
+        }
+        .form-group label {
+            display: block;
+            font-size: 0.82rem;
+            font-weight: 600;
+            color: var(--text-secondary);
+            margin-bottom: 0.3rem;
+        }
+        .form-group input,
+        .form-group select,
+        .form-group textarea {
+            width: 100%;
+            padding: 0.6rem 0.75rem;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            font-size: 0.9rem;
+            background: var(--bg);
+            color: var(--text);
+            transition: border-color 0.2s;
+        }
+        .form-group input[type="number"] {
+            max-width: 80px;
+            text-align: center;
+        }
+        .form-group-wide { flex: 1 1 auto; }
+        .form-row-wide { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: flex-end; }
+        .form-group-narrow { flex: 0 0 auto; }
+        .form-group input:focus,
+        .form-group select:focus,
+        .form-group textarea:focus {
+            outline: none;
+            border-color: var(--primary);
+        }
+        .form-group textarea { resize: vertical; min-height: 60px; }
+        .form-row { display: flex; gap: 0.75rem; }
+        .form-row .form-group { flex: 1; }
+        .form-actions {
+            display: flex;
+            gap: 0.75rem;
+            justify-content: flex-end;
+            margin-top: 1.25rem;
+        }
+
+        /* Day-of-week checkboxes */
+        .dow-grid {
+            display: flex;
+            gap: 0.4rem;
+            flex-wrap: wrap;
+        }
+        .dow-chip {
+            position: relative;
+        }
+        .dow-chip input { display: none; }
+        .dow-chip label {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 36px; height: 36px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            user-select: none;
+        }
+        .dow-chip input:checked + label {
+            background: var(--primary);
+            color: #fff;
+            border-color: var(--primary);
+        }
+
+        /* Monthly day-of-month calendar grid */
+        .month-grid {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            gap: 3px;
+            text-align: center;
+        }
+        .month-grid-header {
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: var(--text-secondary);
+            padding: 0.25rem 0;
+            text-transform: uppercase;
+        }
+        .month-day {
+            position: relative;
+        }
+        .month-day input { display: none; }
+        .month-day label {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            max-width: 2.2rem;
+            aspect-ratio: 1;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            font-size: 0.75rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.15s;
+            user-select: none;
+        }
+        .month-day input:checked + label {
+            background: var(--primary);
+            color: #fff;
+            border-color: var(--primary);
+        }
+        .month-day label:hover {
+            border-color: var(--primary);
+            background: var(--surface-alt);
+        }
+        .month-day input:checked + label:hover {
+            background: var(--primary-hover);
+        }
+
+        /* Empty state */
+        .empty-state {
+            text-align: center;
+            padding: 3rem 1rem;
+            color: var(--text-secondary);
+        }
+        .empty-state .icon { font-size: 2.5rem; margin-bottom: 0.5rem; }
+        .empty-state p { font-size: 0.95rem; }
+
+        /* ── Responsive ─────────────────────────────────────── */
+        @media (max-width: 600px) {
+            .datetime { font-size: 1.8rem; }
+            .app-container { padding: 1rem; }
+            td, th { padding: 0.6rem 0.5rem; font-size: 0.82rem; }
+            .toolbar { flex-direction: column; align-items: stretch; }
+            /* Hide less important columns on small screens */
+            td:nth-child(4), th:nth-child(4),
+            td:nth-child(5), th:nth-child(5) {
+                display: none;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="jsError" style="display:none; background:#fee; color:#c00; padding:1rem; margin:1rem; border:1px solid #fcc; border-radius:8px; font-family:monospace; font-size:0.85rem;"></div>
+    <div class="app-container">
+        <!-- Header with clock -->
+        <div class="header" id="header">
+            <h1>Calendar Alert Scheduler</h1>
+            <div class="datetime" id="datetime"></div>
+            <div class="date-line" id="dateLine"></div>
+        </div>
+
+        <!-- Toolbar -->
+        <div class="toolbar">
+            <div class="toolbar-left">
+                <button class="btn btn-primary" id="btnAdd">
+                    <span>&#43;</span> Add Alarm
+                </button>
+                <div class="sound-indicator cannot-play" id="soundIndicator" title="Click page to enable sound">
+                    <span class="sound-dot"></span>
+                    <span id="soundText">Click Page to Enable Sound</span>
+                </div>
+                <span id="browserCount" class="browser-count" title="Connected browsers"></span>
+            </div>
+            <div class="toolbar-right">
+                <button class="btn btn-danger" id="btnStopTts" title="Stop announcement" disabled>
+                    <span>&#9632;</span> Stop
+                </button>
+                <button class="btn btn-ghost btn-sm" id="btnDarkMode" title="Toggle dark mode">
+                    <span id="darkModeIcon">🌙</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Alarm table -->
+        <div class="table-container">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Name</th>
+                        <th>Type</th>
+                        <th>Days</th>
+                        <th>Repeat</th>
+                        <th>Announcement</th>
+                        <th>Activate</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody id="alarmTableBody">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+            <div class="empty-state" id="emptyState" style="display:none;">
+                <div class="icon">&#128197;</div>
+                <p>No alarms yet. Click "Add Alarm" to get started.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add/Edit Modal -->
+    <div class="modal-overlay" id="modalOverlay">
+        <div class="modal">
+            <h2 id="modalTitle">Add Alarm</h2>
+            <form id="alarmForm">
+                <input type="hidden" id="editId" value="">
+
+                <div class="form-group">
+                    <label for="alarmName">Name *</label>
+                    <input type="text" id="alarmName" required placeholder="e.g. Morning Wake-up">
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group form-group-wide">
+                        <label for="alarmType">Alarm Type</label>
+                        <select id="alarmType" onchange="toggleDayOptions()">
+                            <option value="daily">Daily</option>
+                            <option value="weekly">Weekly</option>
+                            <option value="monthly">Monthly</option>
+                            <option value="once">Once</option>
+                        </select>
+                    </div>
+                    <div class="form-row form-row-wide">
+                        <div class="form-group form-group-narrow">
+                            <label for="alarmHour">Hour *</label>
+                            <input type="number" id="alarmHour" min="0" max="23" value="08" required>
+                        </div>
+                        <div class="form-group form-group-narrow">
+                            <label for="alarmMinute">Minute *</label>
+                            <input type="number" id="alarmMinute" min="0" max="59" value="0" required>
+                        </div>
+                        <div class="form-group form-group-narrow" id="onceDateGroup" style="display:none;">
+                            <label for="alarmYear">Year</label>
+                            <input type="number" id="alarmYear" min="2000" max="2099" step="1" placeholder="YYYY">
+                        </div>
+                        <div class="form-group form-group-narrow" id="onceMonthGroup" style="display:none;">
+                            <label for="alarmMonth">Month</label>
+                            <select id="alarmMonth">
+                                <option value="1" selected>Jan</option>
+                                <option value="2">Feb</option>
+                                <option value="3">Mar</option>
+                                <option value="4">Apr</option>
+                                <option value="5">May</option>
+                                <option value="6">Jun</option>
+                                <option value="7">Jul</option>
+                                <option value="8">Aug</option>
+                                <option value="9">Sep</option>
+                                <option value="10">Oct</option>
+                                <option value="11">Nov</option>
+                                <option value="12">Dec</option>
+                            </select>
+                        </div>
+                        <div class="form-group form-group-narrow" id="onceDayGroup" style="display:none;">
+                            <label for="alarmDay">Day</label>
+                            <input type="number" id="alarmDay" min="1" max="31" step="1" placeholder="DD">
+                        </div>
+                    </div>
+                    <span id="dateError" class="date-error" style="display:none;"></span>
+                </div>
+
+                <div class="form-group">
+                    <label for="alarmRepeat">Repeat (times)</label>
+                    <input type="number" id="alarmRepeat" min="1" max="9999" value="5" step="1">
+                </div>
+
+                <!-- Weekly days -->
+                <div class="form-group" id="weeklyDays" style="display:none;">
+                    <label>Days of Week</label>
+                    <div class="dow-grid">
+                        <div class="dow-chip"><input type="checkbox" id="dow-0" value="sunday"><label for="dow-0">Sun</label></div>
+                        <div class="dow-chip"><input type="checkbox" id="dow-1" value="monday"><label for="dow-1">Mon</label></div>
+                        <div class="dow-chip"><input type="checkbox" id="dow-2" value="tuesday"><label for="dow-2">Tue</label></div>
+                        <div class="dow-chip"><input type="checkbox" id="dow-3" value="wednesday"><label for="dow-3">Wed</label></div>
+                        <div class="dow-chip"><input type="checkbox" id="dow-4" value="thursday"><label for="dow-4">Thu</label></div>
+                        <div class="dow-chip"><input type="checkbox" id="dow-5" value="friday"><label for="dow-5">Fri</label></div>
+                        <div class="dow-chip"><input type="checkbox" id="dow-6" value="saturday"><label for="dow-6">Sat</label></div>
+                    </div>
+                </div>
+
+                <!-- Monthly days of month (calendar grid) -->
+                <div class="form-group" id="monthlyDays" style="display:none;">
+                    <label>Days of Month</label>
+                    <div class="month-grid" id="monthGrid">
+                        <!-- Day cells 1–31 generated by JS -->
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="alarmDescription">Voice Announcement</label>
+                    <textarea id="alarmDescription" placeholder="What the alarm will say..."></textarea>
+                </div>
+
+                <div class="form-actions">
+                    <button type="button" class="btn btn-ghost" id="btnCancel">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="btnSave">Save Alarm</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+    (function() {
+        'use strict';
+
+        // ── DEBUG flag ─────────────────────────────────────────
+        // Set to true to enable verbose console.log() output.
+        // Set to false to silence informational messages (errors still show).
+        var DEBUG = false;
+
+        function _log() { if (DEBUG) console.log.apply(console, arguments); }
+        var _errEl = document.getElementById('jsError');
+        function _showErr(msg) {
+            if (_errEl) { _errEl.style.display = 'block'; _errEl.textContent = msg; }
+            console.error(msg);
+        }
+        try {
+
+        // ── State ──────────────────────────────────────────────
+        let alarms = [];
+        let audioCtx = null;
+
+        // ── Unique browser ID ──────────────────────────────────
+        // Generated once, persisted in localStorage so it survives
+        // page refreshes. The server uses this to count unique
+        // browsers, not HTTP transactions.
+        let browserId = localStorage.getItem('browserId');
+        if (!browserId) {
+            try {
+                browserId = crypto.randomUUID();
+            } catch(e) {
+                browserId = 'b-' + Date.now() + '-' + Math.random().toString(36).slice(2, 9);
+            }
+            try {
+                localStorage.setItem('browserId', browserId);
+            } catch(e) {
+                // localStorage may be disabled
+            }
+        }
+
+        // ── DOM refs ───────────────────────────────────────────
+        const $ = (sel) => document.querySelector(sel);
+        const datetimeEl = $('#datetime');
+        const dateLineEl = $('#dateLine');
+        const tbody = $('#alarmTableBody');
+        const emptyState = $('#emptyState');
+        const modal = $('#modalOverlay');
+        const form = $('#alarmForm');
+        const editIdInput = $('#editId');
+        const alarmNameInput = $('#alarmName');
+        const alarmTypeSelect = $('#alarmType');
+        const alarmHourInput = $('#alarmHour');
+        const alarmMinuteInput = $('#alarmMinute');
+        const alarmYearInput = $('#alarmYear');
+        const alarmMonthInput = $('#alarmMonth');
+        const alarmDayInput = $('#alarmDay');
+        const alarmRepeatInput = $('#alarmRepeat');
+        const alarmDescInput = $('#alarmDescription');
+        const weeklyDaysEl = $('#weeklyDays');
+        const monthlyDaysEl = $('#monthlyDays');
+        const monthGridEl = $('#monthGrid');
+        const onceDateGroupEl = $('#onceDateGroup');
+        const soundIndicator = $('#soundIndicator');
+        const soundText = $('#soundText');
+        const browserCountEl = $('#browserCount');
+        const btnDarkMode = $('#btnDarkMode');
+        const btnStopTts = $('#btnStopTts');
+
+        // ── Mouse wheel for hour, minute, and date inputs ──────
+        function handleHourWheel(e) {
+            e.preventDefault();
+            let hours = parseInt(alarmHourInput.value, 10);
+            if (isNaN(hours)) hours = 0;
+
+            if (e.deltaY < 0) {
+                hours = (hours + 1) % 24; // scroll up — +1 hour
+            } else {
+                hours = (hours - 1 + 24) % 24; // scroll down — −1 hour
+            }
+            alarmHourInput.value = String(hours).padStart(2, '0');
+        }
+
+        function handleMinuteWheel(e) {
+            e.preventDefault();
+            let minutes = parseInt(alarmMinuteInput.value, 10);
+            if (isNaN(minutes)) minutes = 0;
+
+            if (e.deltaY < 0) {
+                minutes += 1; // scroll up — +1 minute
+            } else {
+                minutes -= 1; // scroll down — −1 minute
+            }
+            if (minutes < 0) minutes = 59;
+            if (minutes > 59) minutes = 0;
+            alarmMinuteInput.value = String(minutes).padStart(2, '0');
+        }
+
+        alarmHourInput.addEventListener('wheel', handleHourWheel);
+        alarmMinuteInput.addEventListener('wheel', handleMinuteWheel);
+
+        // Mouse wheel for year, month, day fields
+        function handleNumberWheel(e, input, min, max) {
+            e.preventDefault();
+            var val = parseInt(input.value, 10);
+            if (isNaN(val)) val = min;
+            if (e.deltaY < 0) {
+                val += 1;
+            } else {
+                val -= 1;
+            }
+            if (val < min) val = max;
+            if (val > max) val = min;
+            input.value = val;
+        }
+
+        alarmYearInput.addEventListener('wheel', function(e) { handleNumberWheel(e, alarmYearInput, 2000, 2099); });
+        alarmDayInput.addEventListener('wheel', function(e) { handleNumberWheel(e, alarmDayInput, 1, 31); });
+
+        // Mouse wheel for repeat count
+        function handleRepeatWheel(e) {
+            e.preventDefault();
+            let value = parseInt(alarmRepeatInput.value, 10);
+            if (isNaN(value)) value = 5;
+
+            if (e.deltaY < 0) {
+                value += 1;
+            } else {
+                value -= 1;
+            }
+            if (value < 1) value = 1;
+            if (value > 9999) value = 9999;
+            alarmRepeatInput.value = value;
+        }
+
+        alarmRepeatInput.addEventListener('wheel', handleRepeatWheel);
+
+        // ── Month grid (generate 31 day cells) ──────────────────
+        for (let day = 1; day <= 31; day++) {
+            const cell = document.createElement('div');
+            cell.className = 'month-day';
+            cell.innerHTML = `<input type="checkbox" id="md-${day}" value="${day}">`
+                             + `<label for="md-${day}">${day}</label>`;
+            monthGridEl.appendChild(cell);
+        }
+
+        function setMonthlyDays(selectedDays) {
+            for (let day = 1; day <= 31; day++) {
+                document.getElementById('md-' + day).checked = selectedDays.includes(day);
+            }
+        }
+
+        function getMonthlyDays() {
+            const selected = [];
+            for (let day = 1; day <= 31; day++) {
+                if (document.getElementById('md-' + day).checked) {
+                    selected.push(day);
+                }
+            }
+            return selected;
+        }
+
+        // ── Clock ──────────────────────────────────────────────
+        function updateClock() {
+            const now = new Date();
+            const timeStr = now.toLocaleTimeString('en-US', {
+                hour: '2-digit', minute: '2-digit', second: '2-digit',
+                hour12: false
+            });
+            const dateStr = now.toLocaleDateString('en-US', {
+                weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+            });
+            datetimeEl.textContent = timeStr;
+            dateLineEl.textContent = dateStr;
+        }
+        updateClock();
+        setInterval(updateClock, 1000);
+
+        // ── Sound Capability Detection ─────────────────────────
+        // Click anywhere on the page to activate the AudioContext
+        // and play a test announcement so the user hears what an
+        // alarm will sound like.
+        let soundActivated = false;
+        document.addEventListener('click', function activateAudio() {
+            if (soundActivated) return;
+            soundActivated = true;
+            try {
+                if (!audioCtx) {
+                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume().then(function() {
+                        soundIndicator.className = 'sound-indicator can-play';
+                        soundText.textContent = 'Sound Enabled';
+                        // Play test announcement now that AudioContext is active.
+                        sendWebVoice("Sound enabled.");
+                    }).catch(function(e) {
+                        console.warn('AudioContext resume failed:', e);
+                        soundIndicator.className = 'sound-indicator can-play';
+                        soundText.textContent = 'Sound Enabled';
+                    });
+                    return;
+                }
+                // Already running — play immediately.
+                soundIndicator.className = 'sound-indicator can-play';
+                soundText.textContent = 'Sound Enabled';
+                sendWebVoice("Sound enabled.");
+            } catch(e) {
+                console.warn('AudioContext creation failed:', e);
+                soundIndicator.className = 'sound-indicator can-play';
+                soundText.textContent = 'Sound Enabled';
+            }
+        }, { once: false });
+
+        // ── Browser ID helper ──────────────────────────────────
+        // Sends browser ID as query parameter (no CORS issues with custom headers)
+        function fetchWithId(url, options = {}) {
+            // Append browser ID as query param
+            const separator = url.includes('?') ? '&' : '?';
+            const urlWithId = url + separator + 'browserId=' + encodeURIComponent(browserId);
+            return fetch(urlWithId, options);
+        }
+
+        // ── Browser count ──────────────────────────────────────
+        async function updateBrowserCount() {
+            try {
+                const res = await fetchWithId('/api/browser/count');
+                const data = await res.json();
+                const count = data.count || 0;
+                if (count > 0) {
+                    browserCountEl.textContent = count + ' client' + (count > 1 ? 's' : '');
+                    browserCountEl.classList.remove('empty');
+                } else {
+                    browserCountEl.textContent = '0 clients';
+                    browserCountEl.classList.add('empty');
+                }
+            } catch(e) {
+                // Ignore — server may not support this endpoint
+            }
+        }
+
+        // ── Dark Mode ──────────────────────────────────────────
+        function loadDarkMode() {
+            const dark = localStorage.getItem('darkMode') === 'true';
+            const theme = dark ? 'dark' : 'light';
+            document.documentElement.setAttribute('data-theme', theme);
+            $('#darkModeIcon').textContent = dark ? '☀️' : '🌙';
+            // If no user preference, default to dark mode
+            if (!localStorage.getItem('darkMode')) {
+                document.documentElement.setAttribute('data-theme', 'dark');
+                $('#darkModeIcon').textContent = '☀️';
+                localStorage.setItem('darkMode', 'true');
+            }
+        }
+        loadDarkMode();
+
+        btnDarkMode.addEventListener('click', () => {
+            const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+            const newTheme = isDark ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', newTheme);
+            $('#darkModeIcon').textContent = isDark ? '🌙' : '☀️';
+            localStorage.setItem('darkMode', String(!isDark));
+        });
+
+        btnStopTts.addEventListener('click', async () => {
+            // Clear the queue, abort playback, and halt the drain loop.
+            _ttsStopAllReceived = true;
+            _ttsQueue.length = 0;
+            if (_ttsAudio) {
+                _ttsAudio.pause();
+                _ttsAudio = null;
+            }
+            _setTtsPlaying(false);
+            // Tell the server to also stop firing this alarm's remaining
+            // repeats for this cycle, so no more SSE messages arrive.
+            try {
+                await fetchWithId('/api/tts/stop', { method: 'POST' });
+            } catch(e) {
+                console.error('Stop TTS failed:', e);
+            }
+        });
+
+        // The Stop button state is managed locally by _setTtsPlaying()
+        // which is called when playback starts and ends.
+
+        // ── Modal ──────────────────────────────────────────────
+        window.toggleDayOptions = function() {
+            const type = alarmTypeSelect.value;
+            weeklyDaysEl.style.display = type === 'weekly' ? 'block' : 'none';
+            monthlyDaysEl.style.display = type === 'monthly' ? 'block' : 'none';
+            var showOnce = type === 'once';
+            onceDateGroupEl.style.display = showOnce ? 'block' : 'none';
+            $('#onceMonthGroup').style.display = showOnce ? 'block' : 'none';
+            $('#onceDayGroup').style.display = showOnce ? 'block' : 'none';
+            // Ensure once fields have sensible defaults when shown
+            if (showOnce) {
+                if (!alarmYearInput.value) alarmYearInput.value = new Date().getFullYear();
+                if (!alarmMonthInput.value) alarmMonthInput.value = '1';
+                if (!alarmDayInput.value) alarmDayInput.value = new Date().getDate();
+            }
+        };
+
+        function buildAlarmDate() {
+            var y = parseInt(alarmYearInput.value, 10);
+            var m = parseInt(alarmMonthInput.value, 10);
+            var d = parseInt(alarmDayInput.value, 10);
+            if (isNaN(y) || isNaN(m) || isNaN(d)) return '';
+            return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+        }
+
+        function validateAlarmDate(dateStr) {
+            if (!dateStr) return 'Please fill in year, month, and day.';
+            var parts = dateStr.split('-');
+            if (parts.length !== 3) return 'Date must be in YYYY-MM-DD format.';
+            var y = parseInt(parts[0], 10);
+            var m = parseInt(parts[1], 10);
+            var d = parseInt(parts[2], 10);
+            if (y < 2000 || y > 2099) return 'Year must be between 2000 and 2099.';
+            if (m < 1 || m > 12) return 'Month must be between 1 and 12.';
+            if (d < 1 || d > 31) return 'Day must be between 1 and 31.';
+            var date = new Date(y, m - 1, d);
+            if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) {
+                return 'That date does not exist (e.g., Feb 30 is invalid).';
+            }
+            return '';
+        }
+
+        function resetOnceDate() {
+            var tomorrow = new Date();
+            tomorrow.setDate(tomorrow.getDate() + 1);
+            alarmYearInput.value = tomorrow.getFullYear();
+            alarmMonthInput.value = tomorrow.getMonth() + 1;
+            alarmDayInput.value = tomorrow.getDate();
+        }
+
+        $('#btnAdd').addEventListener('click', () => {
+            editIdInput.value = '';
+            alarmNameInput.value = '';
+            alarmTypeSelect.value = 'daily';
+            alarmHourInput.value = '08';
+            alarmMinuteInput.value = '00';
+            resetOnceDate();
+            alarmRepeatInput.value = '5';
+            alarmDescInput.value = '';
+            toggleDayOptions();
+            // Reset DOW checkboxes
+            for (let i = 0; i < 7; i++) {
+                document.getElementById('dow-' + i).checked = false;
+            }
+            // Reset monthly checkboxes
+            for (let day = 1; day <= 31; day++) {
+                document.getElementById('md-' + day).checked = false;
+            }
+            modal.classList.add('active');
+            alarmNameInput.focus();
+        });
+
+        $('#btnCancel').addEventListener('click', () => {
+            modal.classList.remove('active');
+        });
+
+        // ── API calls ──────────────────────────────────────────
+        async function fetchAlarms() {
+            try {
+                const res = await fetchWithId('/api/alarms');
+                const data = await res.json();
+                alarms = data.alarms || [];
+                renderTable();
+            } catch(e) {
+                console.error('Failed to fetch alarms:', e);
+            }
+        }
+
+        async function createAlarm(payload) {
+            try {
+                const res = await fetchWithId('/api/alarms', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(payload),
+                });
+                if (res.ok) await fetchAlarms();
+                return res.ok;
+            } catch(e) {
+                console.error('Create failed:', e);
+                return false;
+            }
+        }
+
+        async function updateAlarm(id, payload) {
+            try {
+                // PUT not handled, use POST to /api/alarms with id
+                const res = await fetchWithId(`/api/alarms/${id}`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ ...payload, id }),
+                });
+                if (res.ok) {
+                    await fetchAlarms();
+                    return true;
+                }
+                return false;
+            } catch(e) {
+                console.error('Update failed:', e);
+                return false;
+            }
+        }
+
+        async function deleteAlarm(id) {
+            try {
+                await fetchWithId(`/api/alarms/${id}`, { method: 'DELETE' });
+                await fetchAlarms();
+            } catch(e) {
+                console.error('Delete failed:', e);
+            }
+        }
+
+        async function duplicateAlarm(id) {
+            try {
+                const res = await fetchWithId(`/api/alarms/${id}/duplicate`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                });
+                if (res.ok) fetchAlarms();
+            } catch(e) {
+                console.error('Duplicate failed:', e);
+            }
+        }
+
+        async function toggleAlarm(id, enabled) {
+            try {
+                await fetchWithId('/api/alarms/toggle', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ id, enabled }),
+                });
+                fetchAlarms();
+            } catch(e) {
+                console.error('Toggle failed:', e);
+            }
+        }
+
+        // Shared audio element + queue — each announcement plays
+        // sequentially, one after another.
+        var _ttsQueue = [];
+        var _ttsDraining = false;
+        var _ttsAudio = null;
+        var _ttsStopAllReceived = false;
+
+        // Enable the Stop button while the browser is playing audio
+        // via SpeechSynthesis or the streaming audio element.
+        function _setTtsPlaying(playing) {
+            btnStopTts.disabled = !playing;
+        }
+
+        async function sendWebVoice(text) {
+            if (!text) return;
+            _log('Queueing announcement:', text);
+
+            // Step 1: Ask the server to prepare a streaming TTS endpoint
+            var url;
+            try {
+                var res = await fetchWithId('/api/tts/stream', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({text: text}),
+                });
+                var textBody = await res.text();
+                var data = JSON.parse(textBody);
+                url = data.url;
+            } catch(e) {
+                console.error('TTS stream request failed:', e);
+                return;
+            }
+
+            // Step 2: Enqueue the URL and drain if not already running
+            _ttsQueue.push(url);
+            _log('[TTS] Enqueued, depth:', _ttsQueue.length, 'draining:', _ttsDraining, 'URL:', url);
+            if (!_ttsDraining) {
+                _ttsDraining = true;
+                _drainTtsQueue();
+            }
+        }
+
+        async function _drainTtsQueue() {
+            _log('[TTS] drain started, queue length:', _ttsQueue.length);
+            _setTtsPlaying(true);
+            try {
+                while (_ttsQueue.length > 0 && !_ttsStopAllReceived) {
+                    var url = _ttsQueue.shift();
+                    _log('[TTS] Playing from queue:', url);
+
+                    // Pause any previous playback
+                    if (_ttsAudio) {
+                        _ttsAudio.pause();
+                        _ttsAudio = null;
+                    }
+                    _ttsAudio = new Audio(url);
+                    _ttsAudio.onerror = function(e) {
+                        console.error('[TTS] playback failed:', e, 'src:', _ttsAudio ? _ttsAudio.src : '');
+                    };
+                    try {
+                        await _ttsAudio.play();
+                        // Wait for the audio to actually finish playing,
+                        // not just start, so the next announcement waits
+                        // for the full duration before being played.
+                        // Use a timeout fallback in case onended never fires
+                        // (e.g. audio load error or stream unavailable).
+                        await Promise.race([
+                            new Promise(function(resolve) {
+                                _ttsAudio.onended = resolve;
+                            }),
+                            new Promise(function(resolve) {
+                                setTimeout(resolve, 60000);
+                            }),
+                        ]);
+                    } catch(e) {
+                        console.error('Audio play error:', e);
+                    }
+                }
+            } finally {
+                _setTtsPlaying(false);
+                _ttsDraining = false;
+                _ttsStopAllReceived = false;
+            }
+        }
+
+        // ── Render ─────────────────────────────────────────────
+        function renderTable() {
+            tbody.innerHTML = '';
+
+            if (alarms.length === 0) {
+                emptyState.style.display = 'block';
+                tbody.closest('table').style.display = 'none';
+                return;
+            }
+
+            emptyState.style.display = 'none';
+            tbody.closest('table').style.display = '';
+
+            for (const alarm of alarms) {
+                const tr = document.createElement('tr');
+                if (!alarm.enabled) tr.classList.add('disabled');
+
+                const badgeClass = 'badge-' + alarm.alarm_type;
+                const typeLabel = alarm.alarm_type.charAt(0).toUpperCase() + alarm.alarm_type.slice(1);
+
+                // Date cell (only for "once" alarms)
+                let dateText = '';
+                if (alarm.alarm_type === 'once' && alarm.alarm_date) {
+                    const d = new Date(alarm.alarm_date + 'T00:00:00');
+                    const formatted = d.toLocaleDateString('en-US', {
+                        month: 'short', day: 'numeric', year: 'numeric'
+                    });
+                    dateText = `<span class="alarm-date" title="${escapeHtml(alarm.alarm_date)}">${formatted}</span>`;
+                }
+
+                let daysText = '';
+                if (alarm.alarm_type === 'weekly' && alarm.days_of_week) {
+                    // Use two-letter abbreviations: Su Mo Tu We Th Fr Sa
+                    const abbrevs = ['Su','Mo','Tu','We','Th','Fr','Sa'];
+                    const fullDays = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
+                    const selected = alarm.days_of_week.split(',').map(d => d.trim().toLowerCase());
+                    daysText = fullDays.map((name, i) => (selected.includes(name) ? abbrevs[i] : '-')).join(' ');
+                } else if (alarm.alarm_type === 'monthly' && alarm.days_of_month) {
+                    daysText = alarm.days_of_month;
+                }
+
+                // Repeat count display — show total configured repeats
+                const repeatCount = alarm.repeat_count || 5;
+                let repeatText = `${repeatCount}`;
+
+                tr.innerHTML = `
+                    <td class="alarm-date">${dateText || '—'}</td>
+                    <td class="alarm-time">${alarm.time}</td>
+                    <td class="alarm-name">${escapeHtml(alarm.name)}</td>
+                    <td><span class="alarm-type-badge ${badgeClass}">${typeLabel}</span></td>
+                    <td class="alarm-days">${escapeHtml(daysText) || '—'}</td>
+                    <td class="alarm-days">${repeatText}</td>
+                    <td class="alarm-announcement">${escapeHtml(alarm.description) || '—'}</td>
+                    <td>
+                        <div class="activate-check">
+                            <input type="checkbox" ${alarm.enabled ? 'checked' : ''}
+                                   onchange="window._toggle(${alarm.id}, this.checked)">
+                        </div>
+                    </td>
+                    <td>
+                        <div class="alarm-actions">
+                            <button class="btn-icon btn-edit" title="Edit" onclick="window._edit(${alarm.id})">🖋</button>
+                            <button class="btn-icon btn-duplicate" title="Duplicate" onclick="window._duplicate(${alarm.id})">&#128228;</button>
+                            <button class="btn-icon btn-delete" title="Delete" onclick="window._delete(${alarm.id})">🗑️</button>
+                        </div>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            }
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+                      .replace(/"/g,'&quot;').replace(/'/g,'&#039;');
+        }
+
+        // ── Global handlers (exposed for inline onclick) ───────
+        window._toggle = function(id, enabled) {
+            toggleAlarm(id, enabled);
+        };
+        window._delete = async function(id) {
+            if (!confirm('Delete this alarm?')) return;
+            await deleteAlarm(id);
+        };
+        window._duplicate = function(id) {
+            duplicateAlarm(id);
+        };
+        window._edit = function(id) {
+            const alarm = alarms.find(a => a.id === id);
+            if (!alarm) return;
+
+            editIdInput.value = alarm.id;
+            alarmNameInput.value = alarm.name;
+            // Set type AFTER populating once fields to avoid premature toggleDayOptions
+            if (alarm.alarm_type === 'once') {
+                var parts = alarm.alarm_date.split('-');
+                alarmYearInput.value = parts[0] || '';
+                // Month/day come zero-padded from buildAlarmDate (e.g. "07"),
+                // but the <select>/<input> match against unpadded values.
+                alarmMonthInput.value = parseInt(parts[1], 10) || '';
+                alarmDayInput.value = parseInt(parts[2], 10) || '';
+            }
+            alarmTypeSelect.value = alarm.alarm_type;
+            const timeParts = alarm.time.split(':');
+            alarmHourInput.value = String(parseInt(timeParts[0], 10)).padStart(2, '0');
+            alarmMinuteInput.value = String(parseInt(timeParts[1], 10)).padStart(2, '0');
+            if (alarm.alarm_type !== 'once') {
+                resetOnceDate();
+            }
+            alarmRepeatInput.value = alarm.repeat_count || 1;
+            alarmDescInput.value = alarm.description || '';
+
+            toggleDayOptions();
+
+            // Populate monthly grid
+            if (alarm.alarm_type === 'monthly' && alarm.days_of_month) {
+                const selected = [];
+                alarm.days_of_month.split(',').forEach(d => {
+                    const n = parseInt(d.trim());
+                    if (!isNaN(n) && n >= 1 && n <= 31) selected.push(n);
+                });
+                setMonthlyDays(selected);
+            }
+
+            // Set DOW checkboxes
+            if (alarm.alarm_type === 'weekly' && alarm.days_of_week) {
+                const days = alarm.days_of_week.split(',').map(d => d.trim().toLowerCase());
+                const dowMap = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
+                for (let i = 0; i < 7; i++) {
+                    document.getElementById('dow-' + i).checked = days.includes(dowMap[i]);
+                }
+            } else {
+                for (let i = 0; i < 7; i++) {
+                    document.getElementById('dow-' + i).checked = false;
+                }
+            }
+
+            modal.classList.add('active');
+        };
+
+        // ── Form submission ────────────────────────────────────
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            document.getElementById('dateError').style.display = 'none';
+
+            const id = editIdInput.value;
+            const type = alarmTypeSelect.value;
+
+            let daysOfWeek = '';
+            let daysOfMonth = '';
+            let alarmDate = '';
+
+            if (type === 'weekly') {
+                const checked = [];
+                for (let i = 0; i < 7; i++) {
+                    if (document.getElementById('dow-' + i).checked) {
+                        checked.push(document.getElementById('dow-' + i).value);
+                    }
+                }
+                if (checked.length === 0) {
+                    alert('Please select at least one day of the week.');
+                    return;
+                }
+                daysOfWeek = checked.join(',');
+            }
+
+            if (type === 'monthly') {
+                const selected = getMonthlyDays();
+                if (selected.length === 0) {
+                    alert('Please select at least one day of the month.');
+                    return;
+                }
+                daysOfMonth = selected.join(',');
+            }
+
+            let repeatValue = parseInt(alarmRepeatInput.value, 10) || 1;
+
+            if (type === 'once') {
+                alarmDate = buildAlarmDate();
+                var dateErr = validateAlarmDate(alarmDate);
+                if (dateErr) {
+                    document.getElementById('dateError').textContent = dateErr;
+                    document.getElementById('dateError').style.display = 'block';
+                    return;
+                }
+                document.getElementById('dateError').style.display = 'none';
+            }
+            const payload = {
+                name: alarmNameInput.value.trim(),
+                alarm_type: type,
+                time: String(alarmHourInput.value).padStart(2, '0') + ':' + String(parseInt(alarmMinuteInput.value, 10)).padStart(2, '0'),
+                alarm_date: alarmDate,
+                description: alarmDescInput.value.trim(),
+                days_of_week: daysOfWeek,
+                days_of_month: daysOfMonth,
+                repeat_count: repeatValue,
+            };
+
+            if (id) {
+                // Update existing
+                const ok = await updateAlarm(parseInt(id), payload);
+                if (ok) modal.classList.remove('active');
+            } else {
+                // Create new
+                const ok = await createAlarm(payload);
+                if (ok) {
+                    modal.classList.remove('active');
+                }
+            }
+        });
+
+        // ── Auto-refresh alarms every 10 seconds ──
+        fetchAlarms();
+        setInterval(fetchAlarms, 10000);
+
+        // ── Periodic browser ping so server knows we're alive ──
+        setInterval(async () => {
+            try {
+                await fetchWithId('/api/browser/ping', { method: 'POST' });
+            } catch(e) {
+                // Ignore — server may not support ping yet
+            }
+        }, 5000);
+
+        // ── Refresh browser count display ──
+        updateBrowserCount();
+        setInterval(updateBrowserCount, 5000);
+
+        // ── Server-Sent Events — instant alarm push ────────────
+        // Opens a persistent connection so alarms reach all browsers
+        // instantly (no 1-second polling delay).
+        let sseConn = null;
+        function connectSSE() {
+            _log('[SSE] Connecting with browserId:', browserId);
+            try {
+                sseConn = new EventSource('/api/sse?browserId=' + encodeURIComponent(browserId));
+                sseConn.onopen = function() {
+                    _log('[SSE] Connection opened for browserId:', browserId);
+                };
+                sseConn.onmessage = function(event) {
+                    var data = JSON.parse(event.data);
+                    _log('[SSE] RECEIVED:', data.text, 'browserId:', browserId, 'ttsDraining:', _ttsDraining);
+                    // Play immediately.  Always start a fresh drain to avoid
+                    // race conditions where the queue drains before the last
+                    // message arrives.
+                    sendWebVoice(data.text);
+                    // Start a new drain in case the previous one finished
+                    // and the queue isn't being drained anymore.
+                    setTimeout(function() {
+                        if (!_ttsDraining && _ttsQueue.length > 0) {
+                            _ttsDraining = true;
+                            _drainTtsQueue();
+                        }
+                    }, 100);
+                };
+                sseConn.onerror = function() {
+                    if (sseConn.readyState === EventSource.CLOSED) {
+                        _log('[SSE] Connection closed for browserId:', browserId);
+                    } else {
+                        _log('[SSE] Error, reconnecting...');
+                    }
+                    sseConn.close();
+                    sseConn = null;
+                    setTimeout(connectSSE, 3000);
+                };
+            } catch(e) {
+                _log('[SSE] Not supported, falling back to polling');
+            }
+        }
+        connectSSE();
+
+        } catch(e) {
+            _showErr('JS error: ' + e.message + '\n' + e.stack);
+        }
+    })();
+    </script>
+</body>
+</html>
