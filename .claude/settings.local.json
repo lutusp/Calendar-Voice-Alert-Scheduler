@@ -59,7 +59,11 @@
       "Bash(fuser 8091/tcp)",
       "Bash(curl -s http://localhost:8091/)",
       "Bash(dpkg -l)",
-      "Bash(pip3 list *)"
+      "Bash(pip3 list *)",
+      "Bash(mkdir -p ~/.calendar_scheduler)",
+      "Bash(cp /netbackup/data/OpenCode_VSCode_projects/calendar_scheduler_webpage_version/python_source/database/* ~/.calendar_scheduler/)",
+      "Bash(rm /netbackup/data/OpenCode_VSCode_projects/calendar_scheduler_webpage_version/python_source/database/.gitkeep)",
+      "Bash(rmdir /netbackup/data/OpenCode_VSCode_projects/calendar_scheduler_webpage_version/python_source/database/)"
     ]
   }
 }

@@ -11,8 +11,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
-DB_DIR = Path(os.path.dirname(os.path.abspath(__file__)))
-DB_PATH = DB_DIR / "database" / "alarms.db"
+DB_DIR = Path.home() / ".calendar_scheduler"
+DB_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = DB_DIR / "alarms.db"
 
 
 class AlarmType(Enum):
