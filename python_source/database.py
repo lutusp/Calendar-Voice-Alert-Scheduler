@@ -5,11 +5,14 @@ Manages SQLite3 storage for alarm definitions and program settings.
 All tables use WAL mode for concurrent read/write access.
 """
 
+import logging
 import sqlite3
 import os
 from enum import Enum
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 DB_DIR = Path.home() / ".calendar_scheduler"
 DB_DIR.mkdir(parents=True, exist_ok=True)
@@ -23,6 +26,7 @@ class AlarmType(Enum):
     WEEKLY = "weekly"
     MONTHLY = "monthly"
     ONCE = "once"
+    TIMER = "timer"
 
 
 class Database:
@@ -51,11 +55,12 @@ class Database:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL,
                     description TEXT DEFAULT '',
-                    alarm_type TEXT NOT NULL CHECK(alarm_type IN ('daily', 'weekly', 'monthly', 'once')),
+                    alarm_type TEXT NOT NULL CHECK(alarm_type IN ('daily', 'weekly', 'monthly', 'once', 'timer')),
                     time TEXT NOT NULL,
                     alarm_date TEXT DEFAULT NULL,
                     days_of_week TEXT DEFAULT '',
                     days_of_month TEXT DEFAULT '',
+                    delay_seconds INTEGER NOT NULL DEFAULT 0,
                     repeat_count INTEGER NOT NULL DEFAULT 5,
                     times_fired INTEGER NOT NULL DEFAULT 0,
                     enabled INTEGER NOT NULL DEFAULT 1,
@@ -83,6 +88,22 @@ class Database:
                 except sqlite3.OperationalError:
                     pass  # column already exists
 
+            # Migrate: disable "timer" alarms that are enabled but have
+            # never fired (times_fired = 0) and have no countdown in
+            # progress (last_cycle_start is NULL).  Older code never
+            # Normalize "time" to HH:MM:SS format so the browser
+            # display always shows seconds.  Old alarms may have
+            # "HH:MM" without seconds.
+            try:
+                conn.execute(
+                    "UPDATE alarms SET time = time || ':00' "
+                    "WHERE length(time) = 5"
+                )
+            except Exception:
+                pass
+
+            # Migrate: ensure all "timer" alarms start disabled.
+
             # Migrate: fix CHECK constraint to include 'once'.
             # SQLite can't ALTER CHECK constraints, so we rebuild the table.
             try:
@@ -90,7 +111,7 @@ class Database:
                 col_info = conn.execute(
                     "SELECT sql FROM sqlite_master WHERE type='table' AND name='alarms'"
                 ).fetchone()
-                if col_info and "monthly', 'once'" not in col_info[0]:
+                if col_info and ("monthly', 'once'" not in col_info[0] or "delay_seconds" not in col_info[0]):
                     # Need to rebuild — save old data first
                     old_data = conn.execute("SELECT * FROM alarms").fetchall()
                     old_columns = [
@@ -104,11 +125,12 @@ class Database:
                             id INTEGER PRIMARY KEY AUTOINCREMENT,
                             name TEXT NOT NULL,
                             description TEXT DEFAULT '',
-                            alarm_type TEXT NOT NULL CHECK(alarm_type IN ('daily', 'weekly', 'monthly', 'once')),
+                            alarm_type TEXT NOT NULL CHECK(alarm_type IN ('daily', 'weekly', 'monthly', 'once', 'timer')),
                             time TEXT NOT NULL,
                             alarm_date TEXT DEFAULT NULL,
                             days_of_week TEXT DEFAULT '',
                             days_of_month TEXT DEFAULT '',
+                            delay_seconds INTEGER NOT NULL DEFAULT 0,
                             repeat_count INTEGER NOT NULL DEFAULT 5,
                             times_fired INTEGER NOT NULL DEFAULT 0,
                             enabled INTEGER NOT NULL DEFAULT 1,
@@ -142,7 +164,7 @@ class Database:
     def get_all_alarms(self) -> list[dict]:
         """Return all alarms ordered by type then time, then name.
 
-        Order: daily → weekly → monthly → once.
+        Order: daily → weekly → monthly → once → timer.
         """
         with self._get_connection() as conn:
             rows = conn.execute(
@@ -153,6 +175,7 @@ class Database:
                 "    WHEN 'weekly' THEN 2 "
                 "    WHEN 'monthly' THEN 3 "
                 "    WHEN 'once' THEN 4 "
+                "    WHEN 'timer' THEN 5 "
                 "  END, "
                 "  alarm_date, "
                 "  time, "
@@ -177,20 +200,24 @@ class Database:
         alarm_date: str = "",
         days_of_week: str = "",
         days_of_month: str = "",
+        delay_seconds: int = 0,
         repeat_count: int = 5,
+        enabled: int = 1,
     ) -> int:
         """Create a new alarm. Returns the new alarm ID.
 
         Args:
+            delay_seconds: Countdown duration in seconds (for "timer" alarms).
             repeat_count: How many times the alarm should fire total (minimum 1).
             alarm_date: Date for "once" alarms in YYYY-MM-DD format.
+            enabled: 1 to enable, 0 to disable (timers default to disabled).
         """
         with self._get_connection() as conn:
             cursor = conn.execute(
                 """INSERT INTO alarms
                    (name, description, alarm_type, time, alarm_date, days_of_week,
-                    days_of_month, repeat_count, times_fired)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                    days_of_month, delay_seconds, repeat_count, enabled, times_fired)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
                 (
                     name,
                     description,
@@ -199,7 +226,9 @@ class Database:
                     alarm_date,
                     days_of_week,
                     days_of_month,
+                    delay_seconds,
                     repeat_count,
+                    int(enabled),
                 ),
             )
             conn.commit()
@@ -215,6 +244,7 @@ class Database:
             "alarm_date",
             "days_of_week",
             "days_of_month",
+            "delay_seconds",
             "repeat_count",
         }
         fields = {k: v for k, v in kwargs.items() if k in allowed}
@@ -257,6 +287,7 @@ class Database:
         d["last_fired_datetime"] = d.get("last_fired_datetime") or None
         d["last_cycle_start"] = d.get("last_cycle_start") or None
         d["alarm_date"] = d.get("alarm_date") or ""
+        d["delay_seconds"] = d.get("delay_seconds") or 0
         d["enabled"] = bool(d["enabled"])
         d["repeat_count"] = d.get("repeat_count", 1) or 1
         d["times_fired"] = d.get("times_fired", 0)

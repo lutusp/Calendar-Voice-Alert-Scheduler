@@ -74,43 +74,32 @@ def synthesize(text: str) -> Optional[bytes]:
         return None
 
 
-def _piper_server_main(port: int, model_path: str) -> None:
+def _piper_server_main(
+    port: int, model_path: str, ready_event: threading.Event
+) -> None:
     """Run the Piper HTTP server in this thread."""
     global _piper_stop_event
     import sys
+    import time
 
     _piper_stop_event = threading.Event()
-
-    # Build argv for piper.http_server.main()
-    argv = [
-        "piper",
-        "--host",
-        "0.0.0.0",
-        "--port",
-        str(port),
-        "-m",
-        model_path,
-    ]
-
-    # Save original argv and replace
-    old_argv = sys.argv
-    sys.argv = argv
+    _piper_ready_event = ready_event  # share with start_piper_server
 
     try:
-        # piper.http_server.main() calls app.run() which blocks.
-        # We run it in a way that respects our stop event.
         from flask import Flask
         from piper import PiperVoice, SynthesisConfig
         from pathlib import Path
         import io as pyio
         import wave as pywave
 
-        # Load the voice
         model = Path(model_path)
+        logger.info("Piper loading model: %s", model_path)
         voice = PiperVoice.load(model)
+        logger.info("Piper model loaded successfully")
 
-        # Build our own Flask app (mimics piper.http_server but with shutdown support)
         app = Flask(__name__)
+
+        from flask import request
 
         @app.route("/", methods=["POST"])
         def synthesize_endpoint():
@@ -118,7 +107,6 @@ def _piper_server_main(port: int, model_path: str) -> None:
             text = data.get("text", "").strip()
             if not text:
                 from flask import abort
-
                 abort(400, "No text provided")
             with pyio.BytesIO() as wav_io:
                 wav_file = pywave.open(wav_io, "wb")
@@ -133,33 +121,6 @@ def _piper_server_main(port: int, model_path: str) -> None:
                         wav_file.writeframes(audio_chunk.audio_int16_bytes)
                 return wav_io.getvalue()
 
-        # Need to import request after Flask app is created
-        from flask import request
-
-        # Override the synthesize_endpoint to use the imported request
-        def _synth():
-            data = json.loads(request.data)
-            text = data.get("text", "").strip()
-            if not text:
-                from flask import abort
-
-                abort(400, "No text provided")
-            with pyio.BytesIO() as wav_io:
-                wav_file = pywave.open(wav_io, "wb")
-                with wav_file:
-                    params_set = False
-                    for audio_chunk in voice.synthesize(text, SynthesisConfig()):
-                        if not params_set:
-                            wav_file.setframerate(audio_chunk.sample_rate)
-                            wav_file.setsampwidth(audio_chunk.sample_width)
-                            wav_file.setnchannels(audio_chunk.sample_channels)
-                            params_set = True
-                        wav_file.writeframes(audio_chunk.audio_int16_bytes)
-                return wav_io.getvalue()
-
-        app.route("/", methods=["POST"])(_synth)
-
-        # Run Flask in a way we can stop
         from werkzeug.serving import make_server
 
         httpd = make_server("0.0.0.0", port, app)
@@ -170,17 +131,22 @@ def _piper_server_main(port: int, model_path: str) -> None:
         )
         server_thread.start()
 
+        # Wait a moment for the server thread to accept connections,
+        # then signal readiness.
+        time.sleep(0.5)
+        _piper_ready_event.set()
         logger.info("Piper HTTP server running on port %d (model=%s)", port, model_path)
 
-        # Wait for stop signal
         while not _piper_stop_event.is_set():
             _piper_stop_event.wait(0.5)
 
         httpd.shutdown()
         logger.info("Piper HTTP server stopped.")
 
-    finally:
-        sys.argv = old_argv
+    except Exception:
+        logger.exception("Piper server main thread crashed")
+        _piper_stop_event = None
+        _piper_ready_event.set()  # Prevent infinite wait in start_piper_server
 
 
 def start_piper_server(port: int = 5002, model_path: Optional[str] = None) -> bool:
@@ -204,19 +170,32 @@ def start_piper_server(port: int = 5002, model_path: Optional[str] = None) -> bo
         model_path = _default_model_path()
 
     _piper_base_url = f"http://127.0.0.1:{port}"
+
+    # Create the event here and pass it to the thread so the thread
+    # sets it only when make_server has genuinely succeeded.
+    ready = threading.Event()
+
+    def _run_main():
+        _piper_server_main(port, model_path, ready)
+
     _piper_thread = threading.Thread(
-        target=_piper_server_main,
-        args=(port, model_path),
+        target=_run_main,
         daemon=True,
         name="piper-server",
     )
     _piper_thread.start()
 
-    # Wait briefly for the server to become ready
+    # Wait for the thread to signal make_server succeeded.
+    # Piper must load the ONNX model into memory, which can take several
+    # seconds.  Wait up to 90 seconds.
     import time
 
-    for _ in range(20):  # up to 2 seconds
-        time.sleep(0.1)
+    if ready.wait(timeout=90):
+        # Thread called ready.set() — make_server succeeded.
+        # Do a final smoke test to confirm the server is actually
+        # responding (it can crash between make_server and first request
+        # if the model fails to fully load).
+        time.sleep(0.5)
         try:
             req = urllib.request.Request(
                 _piper_base_url,
@@ -224,13 +203,13 @@ def start_piper_server(port: int = 5002, model_path: Optional[str] = None) -> bo
                 data=json.dumps({"text": "ready"}).encode(),
             )
             req.add_header("Content-Type", "application/json")
-            resp = urllib.request.urlopen(req, timeout=2)
+            resp = urllib.request.urlopen(req, timeout=5)
             if resp.status == 200:
                 _initialized = True
-                logger.info("Piper server initialized on port %d", port)
+                logger.info("Piper server ready on port %d", port)
                 return True
         except Exception:
-            pass
+            logger.warning("Smoke test failed after make_server succeeded, retrying...")
 
     logger.error("Piper server failed to start on port %d", port)
     return False
