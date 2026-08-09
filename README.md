@@ -10,12 +10,14 @@ This is an event database, Web server, and scheduler / alert notification tool u
   * **Weekly**: alerts on specified days of the week at an alert time.
   * **Monthly**: alerts on specified days of the month at an alert time.
   * **Once**: alerts just once, at a specified date and time.
+  * **Timer**: A countdown-style timer that alerts after s specified delay time.
 
 Details:
 * The **Daily** alert record consists of an identifying name, an alert phrase to be spoken, a number of alert repetitions, a time of day for activation, and an "activate" checkbox. This alert activates every day at the programmed time.
 * The **Weekly** alert record includes a days-of-the-week selector for alert activation -- any combination of weekdays. This alert activates on each of the selected days of the week.
 * The **Monthly** alert record includes a days-of-the-month selector -- any combination of month days. This alert activates on each of the selected days of the month.
 * The **Once** alert includes a calendar date for activation. It activates once, at the specified date and time.
+* The **Timer** alert is the modern equivalent of an egg timer that activates after a specified time delay.
 
 Installation (Linux environment assumed):
 * Download and unzip the project archive.

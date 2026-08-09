@@ -1,7 +1,6 @@
 *.code-workspace
 .vscode/
 errors_llama.log
-satisfy_requirements.sh
 netwide_install_requirements_clickable.sh
 calendar_scheduler.desktop
 clock_emoji.png
