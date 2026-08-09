@@ -63,7 +63,15 @@
       "Bash(mkdir -p ~/.calendar_scheduler)",
       "Bash(cp /netbackup/data/OpenCode_VSCode_projects/calendar_scheduler_webpage_version/python_source/database/* ~/.calendar_scheduler/)",
       "Bash(rm /netbackup/data/OpenCode_VSCode_projects/calendar_scheduler_webpage_version/python_source/database/.gitkeep)",
-      "Bash(rmdir /netbackup/data/OpenCode_VSCode_projects/calendar_scheduler_webpage_version/python_source/database/)"
+      "Bash(rmdir /netbackup/data/OpenCode_VSCode_projects/calendar_scheduler_webpage_version/python_source/database/)",
+      "Bash(netstat -tlnp)",
+      "Bash(echo \"RC=$?\")",
+      "Bash(kill -9 23245)",
+      "Bash(wait %1)",
+      "Bash(awk '{print $2}')",
+      "Bash(git add *)",
+      "Bash(git reset *)",
+      "Bash(git commit *)"
     ]
   }
 }
