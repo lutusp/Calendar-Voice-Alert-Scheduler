@@ -225,6 +225,8 @@
         tr:last-child td { border-bottom: none; }
         tr:hover td { background: var(--surface-alt); }
         tr.disabled td { opacity: 0.5; }
+        tr.disabled td:last-child { opacity: 1; }
+        tr.disabled .alarm-actions { opacity: 1; }
 
         .alarm-name { font-weight: 600; }
         .alarm-type-badge {
@@ -246,11 +248,15 @@
         .alarm-date { font-variant-numeric: tabular-nums; font-weight: 500; font-size: 0.82rem; }
 
         /* ── Action buttons row ─────────────────────────────── */
-        .alarm-actions { display: flex; gap: 0.3rem; align-items: center; }
+        .alarm-actions { display: flex; gap: 0.3rem; align-items: center; pointer-events: auto; }
         .alarm-cell-click {
             position: absolute;
             inset: 0;
             cursor: pointer;
+            pointer-events: none;
+        }
+        .alarm-cell-click.clickable {
+            pointer-events: auto;
         }
 
         /* ── Activate checkbox ──────────────────────────────── */
@@ -1326,11 +1332,11 @@
                     </td>
                     <td>
                         <div class="alarm-actions">
-                            <button class="btn-icon btn-edit" title="Edit" onclick="event.stopPropagation(); window._edit(${alarm.id})">🖋</button>
-                            <button class="btn-icon btn-duplicate" title="Duplicate" onclick="event.stopPropagation(); window._duplicate(${alarm.id})">&#128228;</button>
-                            <button class="btn-icon btn-delete" title="Delete" onclick="event.stopPropagation(); window._delete(${alarm.id})">🗑️</button>
+                            <button class="btn-icon btn-edit" title="Edit" onclick="window._edit(${alarm.id})">🖋</button>
+                            <button class="btn-icon btn-duplicate" title="Duplicate" onclick="window._duplicate(${alarm.id})">&#128228;</button>
+                            <button class="btn-icon btn-delete" title="Delete" onclick="window._delete(${alarm.id})">🗑️</button>
                         </div>
-                        <div class="alarm-cell-click" id="alarm-click-${alarm.id}" title="Click to stop alarm"></div>
+                        <div class="alarm-cell-click${alarm.enabled ? ' clickable' : ''}" id="alarm-click-${alarm.id}" title="${alarm.enabled ? 'Click to stop alarm' : ''}"></div>
                     </td>
                 `;
                 tbody.appendChild(tr);
