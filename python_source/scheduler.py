@@ -8,6 +8,7 @@ until repeat_count is exhausted.
 Alarm types:
   - daily / weekly / monthly: recurring, resets at midnight each day
   - once: fires at the given datetime, then auto-disables
+  - timer: countdown from user-provided delay; fires once when elapsed
 """
 
 import logging
@@ -59,6 +60,9 @@ class AlarmScheduler:
         sse_push: Optional[Callable[[str], None]] = None,
         desktop_speak: Optional[Callable[[str], None]] = None,
     ):
+        # sse_push signature: (text, alarm_id=None, alarm_type=None)
+        # The Callable type is intentionally loose since the server adds
+        # optional kwargs beyond the base signature.
         self.db = db
         self.on_alarm_fired = on_alarm_fired
         self.check_interval = check_interval
@@ -97,8 +101,8 @@ class AlarmScheduler:
     def _check_midnight_reset(self) -> None:
         """Reset all fire-tracking fields for recurring alarms at
         00:00:01 so they can fire again the next day.  "once" alarms
-        are not reset -- they disable themselves after their cycle
-        completes.
+        and "timer" alarms are not reset -- they manage their own
+        lifecycle.
         """
         now = datetime.now()
         if now.hour == 0 and now.minute == 0 and now.second == 1:
@@ -108,7 +112,7 @@ class AlarmScheduler:
                     conn.execute(
                         "UPDATE alarms SET last_fired_datetime = NULL, "
                         "last_cycle_start = NULL, times_fired = 0 "
-                        "WHERE alarm_type != 'once'"
+                        "WHERE alarm_type NOT IN ('once', 'timer')"
                     )
                     conn.commit()
                 logger.info(
@@ -126,6 +130,11 @@ class AlarmScheduler:
         alarms = self.db.get_all_alarms()
         for alarm in alarms:
             if not alarm["enabled"]:
+                continue
+
+            # ── Timer alarms ─────────────────────────────────
+            if alarm["alarm_type"] == AlarmType.TIMER.value:
+                self._check_timer(alarm, now, current_dt)
                 continue
 
             # ── "once" alarms ────────────────────────────────
@@ -188,7 +197,7 @@ class AlarmScheduler:
         of the alarm's scheduled time (i.e., the alarm time has passed
         but is still within GRACE_WINDOW seconds).
         """
-        alarm_time = alarm["time"]  # "HH:MM"
+        alarm_time = alarm["time"]  # "HH:MM:SS"
         try:
             alarm_dt = datetime.combine(now.date(), dt_time.fromisoformat(alarm_time))
         except (ValueError, TypeError):
@@ -208,20 +217,6 @@ class AlarmScheduler:
             return (now - fired_dt).total_seconds()
         except (ValueError, TypeError):
             return float("inf")
-
-    def _should_fire_repeat(self, alarm: dict, elapsed: float) -> bool:
-        """Decide whether to fire again based on interval and repeat count.
-
-        - elapsed >= REPEAT_INTERVAL: enough time has passed since the last fire
-        - times_fired < repeat_count: still have repeats
-        """
-        repeat_count = alarm["repeat_count"]
-        times_fired = alarm["times_fired"]
-
-        if elapsed < REPEAT_INTERVAL:
-            return False
-
-        return times_fired < repeat_count
 
     def _fire_recurring(self, alarm: dict, current_dt: str, now: datetime) -> None:
         """Fire a recurring alarm at 5-second intervals until repeat_count
@@ -269,7 +264,7 @@ class AlarmScheduler:
         # Push announcement to all connected browsers via SSE.
         # The browser handles voice playback (Piper → WAV stream).
         if self.sse_push:
-            self.sse_push(message)
+            self.sse_push(message, alarm_id=alarm["id"], alarm_type=alarm["alarm_type"])
 
         # If no browser is connected, play the announcement through
         # desktop speakers so the alarm is still audible.
@@ -310,6 +305,127 @@ class AlarmScheduler:
             )
             conn.commit()
 
+    # ── Timer alarm logic ─────────────────────────────────────
+
+    def _check_timer(
+        self, alarm: dict, now: datetime, current_dt: str
+    ) -> None:
+        """Handle a "timer" alarm: countdown from delay_seconds.
+
+        When first enabled (last_cycle_start is NULL), record the start
+        time.  Each check computes remaining seconds.  When remaining
+        <= 0, fire the alarm and repeat at 5-second intervals until
+        repeat_count is exhausted, then auto-disable.
+        """
+        delay = alarm.get("delay_seconds") or 0
+        if delay <= 0:
+            return  # No delay configured
+
+        # Read fresh state to avoid stale values
+        alarm = self.db.get_alarm(alarm["id"])
+        if not alarm or not alarm["enabled"]:
+            return
+
+        repeat_count = alarm.get("repeat_count", 5) or 5
+        times_fired = alarm.get("times_fired", 0) or 0
+
+        # If already exhausted its repeats, disable.
+        if times_fired >= repeat_count:
+            if alarm["enabled"]:
+                self._disable_timer_alarm(alarm["id"], current_dt)
+            return
+
+        # If not yet started (last_cycle_start NULL), record the start
+        if not alarm["last_cycle_start"]:
+            with self.db._get_connection() as conn:
+                conn.execute(
+                    "UPDATE alarms SET last_cycle_start = ? WHERE id = ?",
+                    (current_dt, alarm["id"]),
+                )
+                conn.commit()
+            logger.info(
+                "Timer %d: last_cycle_start set (delay=%ds, repeat=%d)",
+                alarm["id"], delay, repeat_count,
+            )
+            # Notify browser that timer state changed so the countdown
+            # display can refresh immediately.
+            if self.sse_push:
+                self.sse_push(
+                    "__timer_started__",
+                    alarm_id=alarm["id"],
+                    alarm_type="timer",
+                )
+            return
+
+        # Compute elapsed and remaining time
+        try:
+            start_dt = datetime.fromisoformat(alarm["last_cycle_start"])
+            elapsed = (now - start_dt).total_seconds()
+            remaining = delay - elapsed
+
+            if remaining <= 0:
+                # Read fresh state after _fire may have changed DB values
+                # in a previous check this cycle.
+                alarm = self.db.get_alarm(alarm["id"])
+                if not alarm or not alarm["enabled"]:
+                    return
+                times_fired = alarm.get("times_fired", 0) or 0
+
+                if remaining <= 0 and times_fired == 0:
+                    # First fire — countdown complete.
+                    logger.info(
+                        "Timer %d: countdown complete, remaining=%.1f, firing (1/%d)",
+                        alarm["id"], remaining, repeat_count,
+                    )
+                    self._fire(alarm, current_dt)
+                    if self.sse_push:
+                        self.sse_push(
+                            "__timer_fired__",
+                            alarm_id=alarm["id"],
+                            alarm_type="timer",
+                        )
+                elif times_fired >= repeat_count:
+                    # Exhausted — disable.
+                    self._disable_timer_alarm(alarm["id"], current_dt)
+                else:
+                    # Subsequent fires at REPEAT_INTERVAL (5 s) intervals.
+                    elapsed_since_last = self._seconds_since_last_fire(alarm, now)
+                    if elapsed_since_last >= REPEAT_INTERVAL:
+                        logger.info(
+                            "Timer %d: repeat fire (%d/%d)",
+                            alarm["id"], times_fired + 1, repeat_count,
+                        )
+                        self._fire(alarm, current_dt)
+                        if self.sse_push:
+                            self.sse_push(
+                                "__timer_fired__",
+                                alarm_id=alarm["id"],
+                                alarm_type="timer",
+                            )
+        except (ValueError, TypeError) as exc:
+            logger.error(
+                "Timer %d: bad last_cycle_start=%r: %s",
+                alarm["id"], alarm["last_cycle_start"], exc,
+            )
+
+    def _disable_timer_alarm(self, alarm_id: int, current_dt: str) -> None:
+        """Disable a timer alarm (cycle complete) and clear tracking."""
+        with self.db._get_connection() as conn:
+            conn.execute(
+                "UPDATE alarms SET enabled = 0, last_fired_datetime = ?, "
+                "last_cycle_start = NULL WHERE id = ?",
+                (current_dt, alarm_id),
+            )
+            conn.commit()
+        logger.info("Timer alarm disabled (cycle complete): id=%d", alarm_id)
+        # Notify browser so the row updates to disabled state
+        if self.sse_push:
+            self.sse_push(
+                "__timer_disabled__",
+                alarm_id=alarm_id,
+                alarm_type="timer",
+            )
+
     # ── "once" alarm logic ────────────────────────────────────
 
     def _check_once(
@@ -320,7 +436,7 @@ class AlarmScheduler:
         disable the alarm permanently.
         """
         alarm_date = alarm.get("alarm_date", "") or ""
-        alarm_time = alarm["time"]  # "HH:MM"
+        alarm_time = alarm["time"]  # "HH:MM:SS"
 
         if not alarm_date:
             return
@@ -342,7 +458,7 @@ class AlarmScheduler:
             # has times_fired=0, which would cause a double-fire below.
             alarm = self.db.get_alarm(alarm["id"])
 
-        # ── Repeat fires: 8-second intervals ───────────────
+        # ── Repeat fires: 5-second intervals ───────────────
         repeat_count = alarm["repeat_count"]
         times_fired = alarm["times_fired"]
 

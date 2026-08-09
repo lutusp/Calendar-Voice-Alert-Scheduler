@@ -164,8 +164,11 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/tts/stop":
             logger.info("TTS stop requested")
             self._stop_tts()
-            # Exhaust the repeat count for all enabled alarms so the
-            # scheduler stops firing more announcements this cycle.
+            # Exhaust repeat counts so the scheduler stops firing more
+            # announcements this cycle.  This prevents a flood of queued
+            # messages the browser can't keep up with.  The DB change is
+            # temporary — the grace window expires (180 s), then the alarm
+            # resets for its next scheduled occurrence.
             if AlarmAPIHandler.db:
                 with AlarmAPIHandler.db._get_connection() as conn:
                     conn.execute(
@@ -205,7 +208,8 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
         self._send_json(200, {"speaking": False})
 
     def _stop_tts(self):
-        """Handle TTS stop — browsers stop playback locally."""
+        """Handle TTS stop — browsers stop playback locally.
+        No broadcast needed; the requesting browser handles its own audio."""
         self._send_json(200, {"status": "stopped"})
 
     def _stream_tts_endpoint(self, data):
@@ -316,23 +320,59 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
         except (ValueError, TypeError):
             repeat_count = 5
         alarm_date = data.get("alarm_date", "") or ""
+        delay_seconds = data.get("delay_seconds", 0) or 0
+        # Timers are created disabled — user must toggle them on to start
+        # the countdown. Recurring alarms (daily/weekly/monthly) start
+        # enabled by default.
+        enabled = True
+        if alarm_type == "timer":
+            enabled = False
+
         alarm_id = self.db.create_alarm(
             name=data.get("name", "Untitled"),
             alarm_type=alarm_type,
-            time=data.get("time", "08:00"),
+            time=data.get("time", "08:00:00") if alarm_type != "timer" else "00:00:00",
             description=data.get("description", ""),
             alarm_date=alarm_date,
             days_of_week=data.get("days_of_week", ""),
             days_of_month=data.get("days_of_month", ""),
+            delay_seconds=int(delay_seconds),
             repeat_count=repeat_count,
+            enabled=int(enabled),
         )
+        # Timers are created disabled — user must toggle them on to start
+        # the countdown.
+        if alarm_type == "timer":
+            logger.info("Creating timer alarm %d as disabled (delay=%ds)", alarm_id, delay_seconds)
+            self.db.toggle_alarm(alarm_id, False)
         self._send_json(201, {"id": alarm_id, "status": "created"})
 
     def _toggle_alarm(self, data):
         alarm_id = data.get("id")
         enabled = bool(data.get("enabled", True))
         if alarm_id:
-            self.db.toggle_alarm(alarm_id, enabled)
+            alarm = self.db.get_alarm(alarm_id)
+            if alarm and alarm["alarm_type"] == "timer" and enabled:
+                # For timers being re-enabled: reset tracking fields so the
+                # countdown starts fresh.  The user re-enabling a timer means
+                # they want a new countdown, not a resume of a partial one.
+                logger.info(
+                    "Timer %d toggle ON: resetting (lc_start=%s, tf=%d, enabled=%s)",
+                    alarm_id, alarm.get("last_cycle_start"),
+                    alarm.get("times_fired", 0), alarm.get("enabled"),
+                )
+                with self.db._get_connection() as conn:
+                    conn.execute(
+                        "UPDATE alarms SET enabled = 1, "
+                        "last_fired_datetime = NULL, "
+                        "last_cycle_start = NULL, "
+                        "times_fired = 0 "
+                        "WHERE id = ?",
+                        (alarm_id,),
+                    )
+                    conn.commit()
+            else:
+                self.db.toggle_alarm(alarm_id, enabled)
         self._send_json(200, {"status": "toggled", "id": alarm_id})
 
     def _duplicate_alarm(self, alarm_id: int):
@@ -347,12 +387,14 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
         new_id = self.db.create_alarm(
             name=new_alarm.get("name", "Untitled") + " (copy)",
             alarm_type=new_alarm.get("alarm_type", "daily"),
-            time=new_alarm.get("time", "08:00"),
+            time=new_alarm.get("time", "08:00:00"),
             description=new_alarm.get("description", ""),
             alarm_date=new_alarm.get("alarm_date", ""),
             days_of_week=new_alarm.get("days_of_week", ""),
             days_of_month=new_alarm.get("days_of_month", ""),
+            delay_seconds=new_alarm.get("delay_seconds", 0),
             repeat_count=new_alarm.get("repeat_count", 5),
+            enabled=int(new_alarm.get("enabled", 1)),
         )
         self._send_json(201, {"id": new_id, "status": "duplicated"})
 
@@ -458,13 +500,24 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
     _sse_queue: list = []  # list of message strings
 
     @classmethod
-    def sse_push(cls, text: str) -> None:
+    def sse_push(cls, text: str, alarm_id: Optional[int] = None,
+                 alarm_type: Optional[str] = None) -> None:
         """Push an announcement to all connected SSE clients.
 
         Control messages (prefixed with __) are sent directly without
         being added to the queue, so they don't linger for new clients.
+
+        Args:
+            text: The announcement text to send.
+            alarm_id: Optional alarm ID for browser-side scrolling.
+            alarm_type: Optional alarm type for browser-side styling.
         """
-        msg = "data: " + json.dumps({"text": text}) + "\n\n"
+        payload = {"text": text}
+        if alarm_id is not None:
+            payload["alarm_id"] = alarm_id
+        if alarm_type is not None:
+            payload["alarm_type"] = alarm_type
+        msg = "data: " + json.dumps(payload) + "\n\n"
         is_control = text.startswith("__")
         with cls._sse_lock:
             if not is_control:
@@ -605,9 +658,12 @@ class AlarmHTTPServer:
         """Return True if a browser was seen within the grace window."""
         return AlarmAPIHandler.has_active_browser()
 
-    def sse_push(self, text: str) -> None:
+    def sse_push(
+        self, text: str, alarm_id: Optional[int] = None,
+        alarm_type: Optional[str] = None,
+    ) -> None:
         """Push an announcement to all connected SSE clients."""
-        AlarmAPIHandler.sse_push(text)
+        AlarmAPIHandler.sse_push(text, alarm_id=alarm_id, alarm_type=alarm_type)
 
     def start(self):
         """Start the HTTP server (blocks until stopped or KeyboardInterrupt)."""

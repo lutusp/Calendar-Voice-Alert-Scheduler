@@ -214,6 +214,9 @@
             overflow: hidden;
             text-overflow: ellipsis;
         }
+        td:last-child {
+            position: relative;
+        }
         td.alarm-name,
         td.alarm-days,
         td.alarm-announcement {
@@ -237,12 +240,18 @@
         .badge-weekly { background: rgba(245,158,11,0.12); color: var(--warning); }
         .badge-monthly { background: rgba(16,185,129,0.12); color: var(--success); }
         .badge-once { background: rgba(239,68,68,0.12); color: var(--danger); }
+        .badge-timer { background: rgba(168,85,247,0.12); color: #a855f7; }
         .alarm-time { font-variant-numeric: tabular-nums; font-weight: 500; }
         .alarm-days { color: var(--text-secondary); font-size: 0.82rem; }
         .alarm-date { font-variant-numeric: tabular-nums; font-weight: 500; font-size: 0.82rem; }
 
         /* ── Action buttons row ─────────────────────────────── */
         .alarm-actions { display: flex; gap: 0.3rem; align-items: center; }
+        .alarm-cell-click {
+            position: absolute;
+            inset: 0;
+            cursor: pointer;
+        }
 
         /* ── Activate checkbox ──────────────────────────────── */
         .activate-check {
@@ -400,6 +409,30 @@
             background: var(--primary-hover);
         }
 
+        /* Timer countdown pulse (active countdown) */
+        .timer-countdown {
+            font-variant-numeric: tabular-nums;
+            font-weight: 600;
+            color: var(--text);
+            animation: timer-pulse 1s ease-in-out infinite alternate;
+        }
+        @keyframes timer-pulse {
+            from { opacity: 1; }
+            to { opacity: 0.6; }
+        }
+        /* Timer countdown while disabled — white, no pulse */
+        tr.disabled .timer-countdown {
+            color: var(--text);
+            animation: none;
+        }
+        .alarm-row-highlight {
+            animation: row-flash 2s ease-out;
+        }
+        @keyframes row-flash {
+            0% { background-color: rgba(168,85,247,0.3); }
+            100% { background-color: transparent; }
+        }
+
         /* Empty state */
         .empty-state {
             text-align: center;
@@ -502,6 +535,7 @@
                             <option value="weekly">Weekly</option>
                             <option value="monthly">Monthly</option>
                             <option value="once">Once</option>
+                            <option value="timer">Timer</option>
                         </select>
                     </div>
                     <div class="form-row form-row-wide">
@@ -512,6 +546,10 @@
                         <div class="form-group form-group-narrow">
                             <label for="alarmMinute">Minute *</label>
                             <input type="number" id="alarmMinute" min="0" max="59" value="0" required>
+                        </div>
+                        <div class="form-group form-group-narrow" id="alarmSecondGroup">
+                            <label for="alarmSecond">Second</label>
+                            <input type="number" id="alarmSecond" min="0" max="59" value="0" required>
                         </div>
                         <div class="form-group form-group-narrow" id="onceDateGroup" style="display:none;">
                             <label for="alarmYear">Year</label>
@@ -545,6 +583,28 @@
                 <div class="form-group">
                     <label for="alarmRepeat">Repeat (times)</label>
                     <input type="number" id="alarmRepeat" min="1" max="9999" value="5" step="1">
+                </div>
+
+                <!-- Timer delay field (shown only for timer type) -->
+                <div class="form-group" id="timerDelayGroup" style="display:none;">
+                    <label>Countdown Delay</label>
+                    <div class="form-row" style="align-items:flex-end;">
+                        <div class="form-group form-group-narrow">
+                            <label for="timerDelayHours" style="font-size:0.72rem;">Hours</label>
+                            <input type="number" id="timerDelayHours" min="0" max="99" value="0" step="1" style="width:60px;">
+                        </div>
+                        <div class="form-group form-group-narrow">
+                            <label for="timerDelayMinutes" style="font-size:0.72rem;">Minutes</label>
+                            <input type="number" id="timerDelayMinutes" min="0" max="59" value="1" step="1" style="width:60px;">
+                        </div>
+                        <div class="form-group form-group-narrow">
+                            <label for="timerDelaySeconds" style="font-size:0.72rem;">Seconds</label>
+                            <input type="number" id="timerDelaySeconds" min="0" max="59" value="0" step="1" style="width:60px;">
+                        </div>
+                    </div>
+                    <span style="font-size: 0.8rem; color: var(--text-secondary);">
+                        The timer will count down from this duration when activated.
+                    </span>
                 </div>
 
                 <!-- Weekly days -->
@@ -634,6 +694,7 @@
         const alarmTypeSelect = $('#alarmType');
         const alarmHourInput = $('#alarmHour');
         const alarmMinuteInput = $('#alarmMinute');
+        const alarmSecondInput = $('#alarmSecond');
         const alarmYearInput = $('#alarmYear');
         const alarmMonthInput = $('#alarmMonth');
         const alarmDayInput = $('#alarmDay');
@@ -680,6 +741,7 @@
 
         alarmHourInput.addEventListener('wheel', handleHourWheel);
         alarmMinuteInput.addEventListener('wheel', handleMinuteWheel);
+        alarmSecondInput.addEventListener('wheel', function(e) { handleNumberWheel(e, alarmSecondInput, 0, 59); });
 
         // Mouse wheel for year, month, day fields
         function handleNumberWheel(e, input, min, max) {
@@ -716,6 +778,14 @@
         }
 
         alarmRepeatInput.addEventListener('wheel', handleRepeatWheel);
+
+        // Mouse wheel for timer delay fields (hours, minutes, seconds)
+        var timerDelayHours = document.getElementById('timerDelayHours');
+        var timerDelayMinutes = document.getElementById('timerDelayMinutes');
+        var timerDelaySeconds = document.getElementById('timerDelaySeconds');
+        if (timerDelayHours) timerDelayHours.addEventListener('wheel', function(e) { handleNumberWheel(e, timerDelayHours, 0, 99); });
+        if (timerDelayMinutes) timerDelayMinutes.addEventListener('wheel', function(e) { handleNumberWheel(e, timerDelayMinutes, 0, 59); });
+        if (timerDelaySeconds) timerDelaySeconds.addEventListener('wheel', function(e) { handleNumberWheel(e, timerDelaySeconds, 0, 59); });
 
         // ── Month grid (generate 31 day cells) ──────────────────
         for (let day = 1; day <= 31; day++) {
@@ -759,40 +829,62 @@
         setInterval(updateClock, 1000);
 
         // ── Sound Capability Detection ─────────────────────────
-        // Click anywhere on the page to activate the AudioContext
-        // and play a test announcement so the user hears what an
-        // alarm will sound like.
+        // First click activates AudioContext and plays test sound.
+        // Subsequent clicks cancel any actively sounding alarm,
+        // including clicks on the toolbar-right area (but not on
+        // the Stop button itself, which has its own handler).
         let soundActivated = false;
-        document.addEventListener('click', function activateAudio() {
-            if (soundActivated) return;
-            soundActivated = true;
-            try {
-                if (!audioCtx) {
-                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        document.addEventListener('click', function handlePageClick(e) {
+            // Skip clicks on specific interactive elements (buttons, inputs,
+            // alarm controls).  Clicks on the toolbar-right area (Stop button,
+            // dark mode) are handled by their own handlers; clicks on empty
+            // space within toolbar-right should still cancel playing alarms.
+            var skipClick = (
+                e.target.closest('.activate-check') ||
+                e.target.closest('.alarm-actions') ||
+                e.target.closest('.modal') ||
+                e.target.closest('.sound-indicator') ||
+                e.target.closest('#btnStopTts') ||
+                e.target.closest('#btnDarkMode') ||
+                e.target.closest('#btnAdd')
+            );
+            if (skipClick) return;
+
+            // First click: activate AudioContext
+            if (!soundActivated) {
+                soundActivated = true;
+                try {
+                    if (!audioCtx) {
+                        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                    }
+                    if (audioCtx.state === 'suspended') {
+                        audioCtx.resume().then(function() {
+                            soundIndicator.className = 'sound-indicator can-play';
+                            soundText.textContent = 'Sound Enabled';
+                            sendWebVoice("Sound enabled.");
+                        }).catch(function(e) {
+                            console.warn('AudioContext resume failed:', e);
+                            soundIndicator.className = 'sound-indicator can-play';
+                            soundText.textContent = 'Sound Enabled';
+                        });
+                        return;
+                    }
+                    soundIndicator.className = 'sound-indicator can-play';
+                    soundText.textContent = 'Sound Enabled';
+                    sendWebVoice("Sound enabled.");
+                } catch(e) {
+                    console.warn('AudioContext creation failed:', e);
+                    soundIndicator.className = 'sound-indicator can-play';
+                    soundText.textContent = 'Sound Enabled';
                 }
-                if (audioCtx.state === 'suspended') {
-                    audioCtx.resume().then(function() {
-                        soundIndicator.className = 'sound-indicator can-play';
-                        soundText.textContent = 'Sound Enabled';
-                        // Play test announcement now that AudioContext is active.
-                        sendWebVoice("Sound enabled.");
-                    }).catch(function(e) {
-                        console.warn('AudioContext resume failed:', e);
-                        soundIndicator.className = 'sound-indicator can-play';
-                        soundText.textContent = 'Sound Enabled';
-                    });
-                    return;
-                }
-                // Already running — play immediately.
-                soundIndicator.className = 'sound-indicator can-play';
-                soundText.textContent = 'Sound Enabled';
-                sendWebVoice("Sound enabled.");
-            } catch(e) {
-                console.warn('AudioContext creation failed:', e);
-                soundIndicator.className = 'sound-indicator can-play';
-                soundText.textContent = 'Sound Enabled';
+                return;
             }
-        }, { once: false });
+
+            // Subsequent clicks: stop sounding alarm (same as Stop button)
+            if (_ttsDraining) {
+                stopAllAlarms();
+            }
+        });
 
         // ── Browser ID helper ──────────────────────────────────
         // Sends browser ID as query parameter (no CORS issues with custom headers)
@@ -844,21 +936,16 @@
             localStorage.setItem('darkMode', String(!isDark));
         });
 
-        btnStopTts.addEventListener('click', async () => {
-            // Clear the queue, abort playback, and halt the drain loop.
-            _ttsStopAllReceived = true;
-            _ttsQueue.length = 0;
-            if (_ttsAudio) {
-                _ttsAudio.pause();
-                _ttsAudio = null;
-            }
-            _setTtsPlaying(false);
-            // Tell the server to also stop firing this alarm's remaining
-            // repeats for this cycle, so no more SSE messages arrive.
-            try {
-                await fetchWithId('/api/tts/stop', { method: 'POST' });
-            } catch(e) {
-                console.error('Stop TTS failed:', e);
+        btnStopTts.addEventListener('click', (e) => {
+            stopAllAlarms();
+            e.stopPropagation();
+        });
+
+        // Clicks on empty space in the toolbar-right area (to the right of
+        // the control buttons) should also stop any playing alarm.
+        document.querySelector('.toolbar-right').addEventListener('click', (e) => {
+            if (_ttsDraining) {
+                stopAllAlarms();
             }
         });
 
@@ -874,6 +961,17 @@
             onceDateGroupEl.style.display = showOnce ? 'block' : 'none';
             $('#onceMonthGroup').style.display = showOnce ? 'block' : 'none';
             $('#onceDayGroup').style.display = showOnce ? 'block' : 'none';
+            // Timer fields: hide hour/minute/time, show delay fields
+            var isTimer = type === 'timer';
+            $('#timerDelayGroup').style.display = isTimer ? 'block' : 'none';
+            // Hide hour/minute for timer type, remove required so browser validation
+            // doesn't block form submission when they're empty/hidden.
+            alarmHourInput.parentElement.style.display = isTimer ? 'none' : '';
+            alarmMinuteInput.parentElement.style.display = isTimer ? 'none' : '';
+            alarmSecondInput.parentElement.style.display = isTimer ? 'none' : '';
+            alarmHourInput.required = !isTimer;
+            alarmMinuteInput.required = !isTimer;
+            // Timer: repeat count is still shown — user can set how many times the timer should repeat
             // Ensure once fields have sensible defaults when shown
             if (showOnce) {
                 if (!alarmYearInput.value) alarmYearInput.value = new Date().getFullYear();
@@ -921,9 +1019,13 @@
             alarmTypeSelect.value = 'daily';
             alarmHourInput.value = '08';
             alarmMinuteInput.value = '00';
+            alarmSecondInput.value = '00';
             resetOnceDate();
             alarmRepeatInput.value = '5';
             alarmDescInput.value = '';
+            document.getElementById('timerDelayHours').value = '0';
+            document.getElementById('timerDelayMinutes').value = '1';
+            document.getElementById('timerDelaySeconds').value = '0';
             toggleDayOptions();
             // Reset DOW checkboxes
             for (let i = 0; i < 7; i++) {
@@ -1026,12 +1128,30 @@
         var _ttsQueue = [];
         var _ttsDraining = false;
         var _ttsAudio = null;
-        var _ttsStopAllReceived = false;
 
         // Enable the Stop button while the browser is playing audio
         // via SpeechSynthesis or the streaming audio element.
         function _setTtsPlaying(playing) {
             btnStopTts.disabled = !playing;
+        }
+
+        // ── Stop all alarms (called by Stop button and click-to-cancel) ──
+        function stopAllAlarms() {
+            _log('[TTS] stopAllAlarms called');
+            // Stop the currently playing audio and discard the rest of the queue.
+            if (_ttsAudio) {
+                _ttsAudio.pause();
+                _ttsAudio = null;
+            }
+            _ttsQueue.length = 0;
+            _ttsDraining = false;
+            _setTtsPlaying(false);
+            // Tell the server to exhaust repeat counts for all enabled alarms.
+            // This prevents the scheduler from sending more SSE announcements
+            // in this cycle.  The exhaust only affects the current cycle.
+            fetchWithId('/api/tts/stop', { method: 'POST' }).catch(function(e) {
+                console.error('Stop TTS failed:', e);
+            });
         }
 
         async function sendWebVoice(text) {
@@ -1054,7 +1174,6 @@
                 return;
             }
 
-            // Step 2: Enqueue the URL and drain if not already running
             _ttsQueue.push(url);
             _log('[TTS] Enqueued, depth:', _ttsQueue.length, 'draining:', _ttsDraining, 'URL:', url);
             if (!_ttsDraining) {
@@ -1067,7 +1186,7 @@
             _log('[TTS] drain started, queue length:', _ttsQueue.length);
             _setTtsPlaying(true);
             try {
-                while (_ttsQueue.length > 0 && !_ttsStopAllReceived) {
+                while (_ttsQueue.length > 0) {
                     var url = _ttsQueue.shift();
                     _log('[TTS] Playing from queue:', url);
 
@@ -1102,7 +1221,6 @@
             } finally {
                 _setTtsPlaying(false);
                 _ttsDraining = false;
-                _ttsStopAllReceived = false;
             }
         }
 
@@ -1121,6 +1239,7 @@
 
             for (const alarm of alarms) {
                 const tr = document.createElement('tr');
+                tr.id = 'alarm-row-' + alarm.id;
                 if (!alarm.enabled) tr.classList.add('disabled');
 
                 const badgeClass = 'badge-' + alarm.alarm_type;
@@ -1147,13 +1266,53 @@
                     daysText = alarm.days_of_month;
                 }
 
+                // Timer delay display
+                let delayText = '';
+                if (alarm.alarm_type === 'timer') {
+                    delayText = formatTimerHMS(alarm.delay_seconds || 0);
+                }
+
                 // Repeat count display — show total configured repeats
                 const repeatCount = alarm.repeat_count || 5;
                 let repeatText = `${repeatCount}`;
 
+                // Time cell — show countdown for active timers, configured delay when disabled
+                let timeText = alarm.time;
+                if (alarm.alarm_type === 'timer') {
+                    if (alarm.enabled && alarm.last_cycle_start) {
+                        // Timer is counting down — compute remaining time now
+                        // so the initial render shows a real countdown, not "counting..."
+                        try {
+                            var startParts = alarm.last_cycle_start.split(/[^\d]+/);
+                            var startMs = new Date(
+                                parseInt(startParts[0]),
+                                parseInt(startParts[1]) - 1,
+                                parseInt(startParts[2]),
+                                parseInt(startParts[3]),
+                                parseInt(startParts[4]),
+                                parseInt(startParts[5]) || 0
+                            ).getTime();
+                            var delay = alarm.delay_seconds || 0;
+                            var elapsed = (Date.now() - startMs) / 1000;
+                            var remaining = delay - elapsed;
+                            if (remaining <= 0) {
+                                timeText = '0:00';
+                            } else {
+                                timeText = formatTimerRemaining(remaining);
+                            }
+                        } catch(e) {
+                            timeText = formatTimerHMS(alarm.delay_seconds || 0);
+                        }
+                        tr.classList.add('timer-active');
+                    } else {
+                        // Show configured delay (e.g. "0:01:00")
+                        timeText = formatTimerHMS(alarm.delay_seconds || 0);
+                    }
+                }
+
                 tr.innerHTML = `
                     <td class="alarm-date">${dateText || '—'}</td>
-                    <td class="alarm-time">${alarm.time}</td>
+                    <td class="alarm-time">${alarm.alarm_type === 'timer' ? '<span class="timer-countdown" id="timer-timer-' + alarm.id + '">' + timeText + '</span>' : escapeHtml(alarm.time)}</td>
                     <td class="alarm-name">${escapeHtml(alarm.name)}</td>
                     <td><span class="alarm-type-badge ${badgeClass}">${typeLabel}</span></td>
                     <td class="alarm-days">${escapeHtml(daysText) || '—'}</td>
@@ -1167,13 +1326,29 @@
                     </td>
                     <td>
                         <div class="alarm-actions">
-                            <button class="btn-icon btn-edit" title="Edit" onclick="window._edit(${alarm.id})">🖋</button>
-                            <button class="btn-icon btn-duplicate" title="Duplicate" onclick="window._duplicate(${alarm.id})">&#128228;</button>
-                            <button class="btn-icon btn-delete" title="Delete" onclick="window._delete(${alarm.id})">🗑️</button>
+                            <button class="btn-icon btn-edit" title="Edit" onclick="event.stopPropagation(); window._edit(${alarm.id})">🖋</button>
+                            <button class="btn-icon btn-duplicate" title="Duplicate" onclick="event.stopPropagation(); window._duplicate(${alarm.id})">&#128228;</button>
+                            <button class="btn-icon btn-delete" title="Delete" onclick="event.stopPropagation(); window._delete(${alarm.id})">🗑️</button>
                         </div>
+                        <div class="alarm-cell-click" id="alarm-click-${alarm.id}" title="Click to stop alarm"></div>
                     </td>
                 `;
                 tbody.appendChild(tr);
+
+                // Click anywhere in the last cell (including the dead space
+                // to the right of the three control buttons) to stop any
+                // currently playing alarm.  The click is stopped from
+                // propagating so the document-level handler doesn't also
+                // fire.
+                var clickCatcher = document.getElementById('alarm-click-' + alarm.id);
+                if (clickCatcher) {
+                    clickCatcher.addEventListener('click', function(e) {
+                        if (_ttsDraining) {
+                            stopAllAlarms();
+                        }
+                        e.stopPropagation();
+                    });
+                }
             }
         }
 
@@ -1182,6 +1357,63 @@
             return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
                       .replace(/"/g,'&quot;').replace(/'/g,'&#039;');
         }
+
+        // ── Timer countdown formatting ─────────────────────────
+        // Always shows H:MM:SS (e.g. "0:01:00", "2:30:45", "0:00:05")
+        function formatTimerHMS(totalSeconds) {
+            var h = Math.floor(totalSeconds / 3600);
+            var m = Math.floor((totalSeconds % 3600) / 60);
+            var s = totalSeconds % 60;
+            return h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+        }
+
+        function formatTimerRemaining(remainingSeconds) {
+            if (remainingSeconds < 0) remainingSeconds = 0;
+            var h = Math.floor(remainingSeconds / 3600);
+            var m = Math.floor((remainingSeconds % 3600) / 60);
+            var s = Math.floor(remainingSeconds % 60);
+            return h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+        }
+
+        // Live countdown updater — updates timer countdowns every second
+        // This runs independently of renderTable so the countdown never
+        // gets overwritten by a stale table refresh.
+        function updateTimerCountdowns() {
+            var now = new Date();
+            for (const alarm of alarms) {
+                if (alarm.alarm_type !== 'timer' || !alarm.enabled) continue;
+                if (!alarm.last_cycle_start) continue;
+
+                // Parse the last_cycle_start datetime
+                try {
+                    var startParts = alarm.last_cycle_start.split(/[^\d]+/);
+                    var startMs = new Date(
+                        parseInt(startParts[0]),
+                        parseInt(startParts[1]) - 1,
+                        parseInt(startParts[2]),
+                        parseInt(startParts[3]),
+                        parseInt(startParts[4]),
+                        parseInt(startParts[5]) || 0
+                    ).getTime();
+                    var delay = alarm.delay_seconds || 0;
+                    var elapsed = (now.getTime() - startMs) / 1000;
+                    var remaining = delay - elapsed;
+
+                    var el = document.getElementById('timer-timer-' + alarm.id);
+                    if (el) {
+                        if (remaining <= 0) {
+                            el.textContent = '0:00';
+                        } else {
+                            el.textContent = formatTimerRemaining(remaining);
+                        }
+                    }
+                } catch(e) {
+                    // Parse error, skip
+                }
+            }
+        }
+        setInterval(updateTimerCountdowns, 1000);
+        updateTimerCountdowns();
 
         // ── Global handlers (exposed for inline onclick) ───────
         window._toggle = function(id, enabled) {
@@ -1213,11 +1445,20 @@
             const timeParts = alarm.time.split(':');
             alarmHourInput.value = String(parseInt(timeParts[0], 10)).padStart(2, '0');
             alarmMinuteInput.value = String(parseInt(timeParts[1], 10)).padStart(2, '0');
+            alarmSecondInput.value = timeParts.length >= 3 ? String(parseInt(timeParts[2], 10)).padStart(2, '0') : '00';
             if (alarm.alarm_type !== 'once') {
                 resetOnceDate();
             }
             alarmRepeatInput.value = alarm.repeat_count || 1;
             alarmDescInput.value = alarm.description || '';
+
+            // Timer delay
+            if (alarm.alarm_type === 'timer') {
+                var totalSec = alarm.delay_seconds || 0;
+                document.getElementById('timerDelayHours').value = Math.floor(totalSec / 3600);
+                document.getElementById('timerDelayMinutes').value = Math.floor((totalSec % 3600) / 60);
+                document.getElementById('timerDelaySeconds').value = totalSec % 60;
+            }
 
             toggleDayOptions();
 
@@ -1258,6 +1499,7 @@
             let daysOfWeek = '';
             let daysOfMonth = '';
             let alarmDate = '';
+            let delaySeconds = 0;
 
             if (type === 'weekly') {
                 const checked = [];
@@ -1284,6 +1526,13 @@
 
             let repeatValue = parseInt(alarmRepeatInput.value, 10) || 1;
 
+            if (type === 'timer') {
+                var delayHrs = parseInt(document.getElementById('timerDelayHours').value, 10) || 0;
+                var delayMins = parseInt(document.getElementById('timerDelayMinutes').value, 10) || 0;
+                var delaySecs = parseInt(document.getElementById('timerDelaySeconds').value, 10) || 0;
+                delaySeconds = delayHrs * 3600 + delayMins * 60 + delaySecs;
+            }
+
             if (type === 'once') {
                 alarmDate = buildAlarmDate();
                 var dateErr = validateAlarmDate(alarmDate);
@@ -1297,11 +1546,12 @@
             const payload = {
                 name: alarmNameInput.value.trim(),
                 alarm_type: type,
-                time: String(alarmHourInput.value).padStart(2, '0') + ':' + String(parseInt(alarmMinuteInput.value, 10)).padStart(2, '0'),
+                time: String(alarmHourInput.value).padStart(2, '0') + ':' + String(parseInt(alarmMinuteInput.value, 10)).padStart(2, '0') + ':' + String(parseInt(alarmSecondInput.value || 0, 10)).padStart(2, '0'),
                 alarm_date: alarmDate,
                 description: alarmDescInput.value.trim(),
                 days_of_week: daysOfWeek,
                 days_of_month: daysOfMonth,
+                delay_seconds: delaySeconds,
                 repeat_count: repeatValue,
             };
 
@@ -1349,10 +1599,47 @@
                 sseConn.onmessage = function(event) {
                     var data = JSON.parse(event.data);
                     _log('[SSE] RECEIVED:', data.text, 'browserId:', browserId, 'ttsDraining:', _ttsDraining);
+
+                    // ── Control messages (prefixed with __) ─────────
+                    // These are server-initiated state notifications
+                    // for timers — no voice playback.
+                    if (data.text.startsWith('__')) {
+                        _log('[SSE] Control message:', data.text);
+                        // Timer lifecycle events — refresh the alarm list
+                        // so countdown display and disabled state update
+                        // immediately instead of waiting 10 seconds.
+                        if (data.alarm_type === 'timer' || data.text.indexOf('timer') !== -1) {
+                            fetchAlarms();
+                        }
+                        return;
+                    }
+
+                    // ── Normal alarm announcement ──────────────────
                     // Play immediately.  Always start a fresh drain to avoid
                     // race conditions where the queue drains before the last
                     // message arrives.
                     sendWebVoice(data.text);
+
+                    // Scroll to the alarm row if alarm_id is provided
+                    if (data.alarm_id) {
+                        setTimeout(function() {
+                            var row = document.getElementById('alarm-row-' + data.alarm_id);
+                            if (row) {
+                                row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                // Flash the row
+                                row.classList.remove('alarm-row-highlight');
+                                void row.offsetWidth; // force reflow
+                                row.classList.add('alarm-row-highlight');
+                            }
+                        }, 200);
+                    }
+
+                    // Refresh alarm list for timer alarms so countdown and
+                    // disabled state update right away.
+                    if (data.alarm_type === 'timer') {
+                        fetchAlarms();
+                    }
+
                     // Start a new drain in case the previous one finished
                     // and the queue isn't being drained anymore.
                     setTimeout(function() {
