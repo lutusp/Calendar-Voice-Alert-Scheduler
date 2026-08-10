@@ -47,6 +47,9 @@
             min-height: 100vh;
             transition: background 0.3s, color 0.3s;
         }
+        body.clickable-area {
+            cursor: pointer;
+        }
 
         /* ── Layout ─────────────────────────────────────────── */
         .app-container {
@@ -58,6 +61,35 @@
         .header {
             text-align: center;
             margin-bottom: 1rem;
+            cursor: pointer;
+            user-select: none;
+            position: relative;
+        }
+        .header:hover h1,
+        .header:hover .datetime,
+        .header:hover .date-line {
+            opacity: 0.7;
+        }
+        .header::after {
+            content: 'Click here to stop an alarm';
+            position: absolute;
+            top: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--surface);
+            color: var(--text-secondary);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: 0.3rem 0.75rem;
+            font-size: 0.78rem;
+            white-space: nowrap;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease;
+            z-index: 100;
+        }
+        .header:hover::after {
+            opacity: 1;
         }
         .header h1 {
             font-size: 1.5rem;
@@ -85,6 +117,8 @@
             margin-bottom: 1.25rem;
             flex-wrap: wrap;
             gap: 0.75rem;
+            cursor: pointer;
+            user-select: none;
         }
         .toolbar-left { display: flex; align-items: center; gap: 0.75rem; }
         .toolbar-right { display: flex; align-items: center; gap: 0.75rem; }
@@ -216,6 +250,8 @@
         }
         td:last-child {
             position: relative;
+            width: 80px;
+            min-width: 80px;
         }
         td.alarm-name,
         td.alarm-days,
@@ -225,6 +261,9 @@
         tr:last-child td { border-bottom: none; }
         tr:hover td { background: var(--surface-alt); }
         tr.disabled td { opacity: 0.5; }
+        tr.active-alarm td {
+            background: rgba(239, 68, 68, 0.15) !important;
+        }
         tr.disabled td:last-child { opacity: 1; }
         tr.disabled .alarm-actions { opacity: 1; }
 
@@ -248,20 +287,23 @@
         .alarm-date { font-variant-numeric: tabular-nums; font-weight: 500; font-size: 0.82rem; }
 
         /* ── Action buttons row ─────────────────────────────── */
-        .alarm-actions { display: flex; gap: 0.3rem; align-items: center; pointer-events: auto; }
-        .alarm-cell-click {
-            position: absolute;
-            inset: 0;
-            cursor: pointer;
-            pointer-events: none;
+        .alarm-actions { display: flex; gap: 0.2rem; align-items: center; margin-left: auto; }
+        tr.clickable-alarm { cursor: pointer; position: relative; }
+        tr.clickable-alarm td { cursor: pointer; }
+        tr.clickable-alarm:hover td {
+            background: rgba(99, 102, 241, 0.08);
         }
-        .alarm-cell-click.clickable {
-            pointer-events: auto;
+
+        tr.clickable-alarm:hover td {
+            background: rgba(99, 102, 241, 0.08);
         }
 
         /* ── Activate checkbox ──────────────────────────────── */
         .activate-check {
             display: inline-block;
+        }
+        td:nth-child(8) {
+            padding-right: 0.5rem;
         }
         .activate-check input[type="checkbox"] {
             width: 20px;
@@ -444,6 +486,57 @@
             text-align: center;
             padding: 3rem 1rem;
             color: var(--text-secondary);
+            cursor: pointer;
+            user-select: none;
+        }
+        .table-container > table thead {
+            cursor: pointer;
+            position: relative;
+        }
+        .table-container > table thead::after {
+            content: 'Click here to stop an alarm';
+            position: absolute;
+            top: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--surface);
+            color: var(--text-secondary);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: 0.3rem 0.75rem;
+            font-size: 0.78rem;
+            white-space: nowrap;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease;
+            z-index: 100;
+        }
+        .table-container > table thead:hover::after {
+            opacity: 1;
+        }
+
+        /* ── Flash notification ───────────────────────────────── */
+        .flash-message {
+            position: fixed;
+            bottom: 2rem;
+            left: 50%;
+            transform: translateX(-50%) translateY(0);
+            background: var(--surface);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 0.75rem 1.5rem;
+            font-size: 0.9rem;
+            font-weight: 500;
+            box-shadow: var(--shadow-lg);
+            z-index: 2000;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.3s ease, transform 0.3s ease;
+        }
+        .flash-message.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
         }
         .empty-state .icon { font-size: 2.5rem; margin-bottom: 0.5rem; }
         .empty-state p { font-size: 0.95rem; }
@@ -462,18 +555,18 @@
         }
     </style>
 </head>
-<body>
+<body class="clickable-area">
     <div id="jsError" style="display:none; background:#fee; color:#c00; padding:1rem; margin:1rem; border:1px solid #fcc; border-radius:8px; font-family:monospace; font-size:0.85rem;"></div>
     <div class="app-container">
         <!-- Header with clock -->
-        <div class="header" id="header">
+        <div class="header" id="header" title="Click here to stop an alarm">
             <h1>Calendar Alert Scheduler</h1>
             <div class="datetime" id="datetime"></div>
             <div class="date-line" id="dateLine"></div>
         </div>
 
         <!-- Toolbar -->
-        <div class="toolbar">
+        <div class="toolbar" title="Click here to stop an alarm">
             <div class="toolbar-left">
                 <button class="btn btn-primary" id="btnAdd">
                     <span>&#43;</span> Add Alarm
@@ -499,27 +592,30 @@
             <table>
                 <thead>
                     <tr>
-                        <th>Date</th>
-                        <th>Time</th>
-                        <th>Name</th>
-                        <th>Type</th>
-                        <th>Days</th>
-                        <th>Repeat</th>
-                        <th>Announcement</th>
-                        <th>Activate</th>
-                        <th></th>
+                        <th title="Click here to stop an alarm">Date</th>
+                        <th title="Click here to stop an alarm">Time</th>
+                        <th title="Click here to stop an alarm">Name</th>
+                        <th title="Click here to stop an alarm">Type</th>
+                        <th title="Click here to stop an alarm">Days</th>
+                        <th title="Click here to stop an alarm">Repeat</th>
+                        <th title="Click here to stop an alarm">Announcement</th>
+                        <th title="Click here to stop an alarm">Activate</th>
+                        <th title="Click here to stop an alarm"></th>
                     </tr>
                 </thead>
                 <tbody id="alarmTableBody">
                     <!-- Populated by JS -->
                 </tbody>
             </table>
-            <div class="empty-state" id="emptyState" style="display:none;">
+            <div class="empty-state" id="emptyState" style="display:none;" title="Click here to stop an alarm">
                 <div class="icon">&#128197;</div>
                 <p>No alarms yet. Click "Add Alarm" to get started.</p>
             </div>
         </div>
     </div>
+
+    <!-- Flash notification -->
+    <div class="flash-message" id="flashMessage"></div>
 
     <!-- Add/Edit Modal -->
     <div class="modal-overlay" id="modalOverlay">
@@ -845,16 +941,23 @@
             // alarm controls).  Clicks on the toolbar-right area (Stop button,
             // dark mode) are handled by their own handlers; clicks on empty
             // space within toolbar-right should still cancel playing alarms.
-            var skipClick = (
+            // Skip clicks on interactive controls
+            var isControl = (
                 e.target.closest('.activate-check') ||
                 e.target.closest('.alarm-actions') ||
                 e.target.closest('.modal') ||
                 e.target.closest('.sound-indicator') ||
                 e.target.closest('#btnStopTts') ||
                 e.target.closest('#btnDarkMode') ||
-                e.target.closest('#btnAdd')
+                e.target.closest('#btnAdd') ||
+                e.target.closest('button') ||
+                e.target.closest('input') ||
+                e.target.closest('select') ||
+                e.target.closest('textarea') ||
+                e.target.closest('.dow-chip') ||
+                e.target.closest('.month-day')
             );
-            if (skipClick) return;
+            if (isControl) return;
 
             // First click: activate AudioContext
             if (!soundActivated) {
@@ -946,6 +1049,12 @@
             stopAllAlarms();
             e.stopPropagation();
         });
+        btnAdd.addEventListener('click', (e) => {
+            e.stopPropagation();
+        });
+        btnDarkMode.addEventListener('click', (e) => {
+            e.stopPropagation();
+        });
 
         // Clicks on empty space in the toolbar-right area (to the right of
         // the control buttons) should also stop any playing alarm.
@@ -1020,6 +1129,7 @@
         }
 
         $('#btnAdd').addEventListener('click', () => {
+            document.getElementById('modalTitle').textContent = 'Add Alarm';
             editIdInput.value = '';
             alarmNameInput.value = '';
             alarmTypeSelect.value = 'daily';
@@ -1134,15 +1244,45 @@
         var _ttsQueue = [];
         var _ttsDraining = false;
         var _ttsAudio = null;
+        var _currentAlarmId = null;
 
         // Enable the Stop button while the browser is playing audio
         // via SpeechSynthesis or the streaming audio element.
         function _setTtsPlaying(playing) {
             btnStopTts.disabled = !playing;
+            // Remove highlight from all rows
+            tbody.querySelectorAll('tr.active-alarm').forEach(function(r) {
+                r.classList.remove('active-alarm');
+            });
+            // Highlight the alarm that is currently sounding
+            if (playing && _currentAlarmId) {
+                var row = document.getElementById('alarm-row-' + _currentAlarmId);
+                if (row) row.classList.add('active-alarm');
+            }
+        }
+
+        // Flash notification — brief message at bottom of screen.
+        var _flashTimeout = null;
+        function showFlash(text, duration) {
+            duration = duration || 2000;
+            var el = document.getElementById('flashMessage');
+            if (!el) return;
+            el.textContent = text;
+            el.classList.add('show');
+            if (_flashTimeout) clearTimeout(_flashTimeout);
+            _flashTimeout = setTimeout(function() {
+                el.classList.remove('show');
+                _flashTimeout = null;
+            }, duration);
         }
 
         // ── Stop all alarms (called by Stop button and click-to-cancel) ──
+        // Returns true if alarms were actually stopped (i.e., something was
+        // playing), false if nothing was playing.  Callers may show a flash
+        // message based on the return value.
         function stopAllAlarms() {
+            var wasPlaying = _ttsDraining;
+            if (!wasPlaying) return false;
             _log('[TTS] stopAllAlarms called');
             // Stop the currently playing audio and discard the rest of the queue.
             if (_ttsAudio) {
@@ -1151,7 +1291,9 @@
             }
             _ttsQueue.length = 0;
             _ttsDraining = false;
+            _currentAlarmId = null;
             _setTtsPlaying(false);
+            showFlash('Alarm stopped');
             // Tell the server to exhaust repeat counts for all enabled alarms.
             // This prevents the scheduler from sending more SSE announcements
             // in this cycle.  The exhaust only affects the current cycle.
@@ -1247,6 +1389,7 @@
                 const tr = document.createElement('tr');
                 tr.id = 'alarm-row-' + alarm.id;
                 if (!alarm.enabled) tr.classList.add('disabled');
+                else tr.classList.add('clickable-alarm');
 
                 const badgeClass = 'badge-' + alarm.alarm_type;
                 const typeLabel = alarm.alarm_type.charAt(0).toUpperCase() + alarm.alarm_type.slice(1);
@@ -1327,34 +1470,19 @@
                     <td>
                         <div class="activate-check">
                             <input type="checkbox" ${alarm.enabled ? 'checked' : ''}
+                                   onclick="event.stopPropagation()"
                                    onchange="window._toggle(${alarm.id}, this.checked)">
                         </div>
                     </td>
                     <td>
                         <div class="alarm-actions">
-                            <button class="btn-icon btn-edit" title="Edit" onclick="window._edit(${alarm.id})">🖋</button>
-                            <button class="btn-icon btn-duplicate" title="Duplicate" onclick="window._duplicate(${alarm.id})">&#128228;</button>
-                            <button class="btn-icon btn-delete" title="Delete" onclick="window._delete(${alarm.id})">🗑️</button>
+                            <button class="btn-icon btn-edit" title="Edit" onclick="event.stopPropagation(); window._edit(${alarm.id})">🖋</button>
+                            <button class="btn-icon btn-duplicate" title="Duplicate" onclick="event.stopPropagation(); window._duplicate(${alarm.id})">&#128228;</button>
+                            <button class="btn-icon btn-delete" title="Delete" onclick="event.stopPropagation(); window._delete(${alarm.id})">🗑️</button>
                         </div>
-                        <div class="alarm-cell-click${alarm.enabled ? ' clickable' : ''}" id="alarm-click-${alarm.id}" title="${alarm.enabled ? 'Click to stop alarm' : ''}"></div>
                     </td>
                 `;
                 tbody.appendChild(tr);
-
-                // Click anywhere in the last cell (including the dead space
-                // to the right of the three control buttons) to stop any
-                // currently playing alarm.  The click is stopped from
-                // propagating so the document-level handler doesn't also
-                // fire.
-                var clickCatcher = document.getElementById('alarm-click-' + alarm.id);
-                if (clickCatcher) {
-                    clickCatcher.addEventListener('click', function(e) {
-                        if (_ttsDraining) {
-                            stopAllAlarms();
-                        }
-                        e.stopPropagation();
-                    });
-                }
             }
         }
 
@@ -1436,6 +1564,7 @@
             const alarm = alarms.find(a => a.id === id);
             if (!alarm) return;
 
+            document.getElementById('modalTitle').textContent = 'Edit Alarm';
             editIdInput.value = alarm.id;
             alarmNameInput.value = alarm.name;
             // Set type AFTER populating once fields to avoid premature toggleDayOptions
@@ -1493,6 +1622,26 @@
 
             modal.classList.add('active');
         };
+
+        // ── Alarm row click-to-stop (event delegation on tbody) ──
+        // Delegating on tbody means we don't need to re-attach handlers
+        // after each renderTable() call.  Enabled rows are clickable;
+        // the checkbox and action-buttons cells are excluded.
+        tbody.addEventListener('click', function(e) {
+            // Skip clicks on interactive controls
+            if (e.target.closest('.activate-check')) return;
+            if (e.target.closest('.alarm-actions')) return;
+            if (e.target.closest('button')) return;
+            if (e.target.closest('input')) return;
+            // Must be inside an enabled (clickable-alarm) row
+            var row = e.target.closest('tr.clickable-alarm');
+            if (!row) return;
+            if (_ttsDraining) {
+                stopAllAlarms();
+            }
+        });
+
+
 
         // ── Form submission ────────────────────────────────────
         form.addEventListener('submit', async (e) => {
@@ -1624,15 +1773,17 @@
                     // Play immediately.  Always start a fresh drain to avoid
                     // race conditions where the queue drains before the last
                     // message arrives.
+                    // Remember which alarm is currently sounding
+                    if (data.alarm_id) {
+                        _currentAlarmId = data.alarm_id;
+                    }
                     sendWebVoice(data.text);
 
-                    // Scroll to the alarm row if alarm_id is provided
+                    // Flash the row if alarm_id is provided
                     if (data.alarm_id) {
                         setTimeout(function() {
                             var row = document.getElementById('alarm-row-' + data.alarm_id);
                             if (row) {
-                                row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                // Flash the row
                                 row.classList.remove('alarm-row-highlight');
                                 void row.offsetWidth; // force reflow
                                 row.classList.add('alarm-row-highlight');
