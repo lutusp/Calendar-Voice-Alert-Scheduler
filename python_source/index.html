@@ -299,15 +299,23 @@
             background: rgba(99, 102, 241, 0.08);
         }
 
-        /* ── Activate checkbox ──────────────────────────────── */
+        /* ── Activate toggle (styled as a button) ───────────── */
         .activate-check {
             display: inline-flex;
             align-items: center;
-        }
-        .activate-check input[type="checkbox"] {
-            width: 18px;
-            height: 18px;
+            justify-content: center;
+            padding: 0.3rem 0.6rem;
+            font-size: 1.1rem;
             cursor: pointer;
+            transition: all 0.2s;
+            border: none;
+            border-radius: 4px;
+            color: var(--text-secondary);
+            background: none;
+        }
+        .activate-check:hover {
+            background: var(--surface-alt);
+            color: var(--text);
         }
         .activate-check input[type="checkbox"] {
             width: 20px;
@@ -1251,7 +1259,7 @@
 
         // Shared tooltip — appended to body to avoid table overflow clipping
         var _tooltip = document.createElement('div');
-        _tooltip.style.cssText = 'position:fixed;display:none;background:var(--surface);color:var(--text-secondary);border:1px solid var(--border);border-radius:8px;padding:0.3rem 0.75rem;font-size:0.78rem;white-space:nowrap;pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,0.4);z-index:2000;';
+        _tooltip.className = 'cell-tooltip';
         document.body.appendChild(_tooltip);
 
         tbody.addEventListener('mouseover', function(e) {
