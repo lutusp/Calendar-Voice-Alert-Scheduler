@@ -287,6 +287,23 @@
         .alarm-days { color: var(--text-secondary); font-size: 0.82rem; }
         .alarm-date { font-variant-numeric: tabular-nums; font-weight: 500; font-size: 0.82rem; }
 
+        /* ── Shared tooltip (JS-driven, appended to body) ───── */
+        .cell-tooltip {
+            position: fixed;
+            display: none;
+            background: var(--surface);
+            color: var(--text);
+            border: 2px solid var(--primary);
+            border-radius: var(--radius-sm);
+            padding: 0.3rem 0.75rem;
+            font-size: 0.78rem;
+            font-weight: 600;
+            white-space: nowrap;
+            pointer-events: none;
+            box-shadow: var(--shadow-lg);
+            z-index: 2000;
+        }
+
         /* ── Action buttons row ─────────────────────────────── */
         .alarm-actions { display: flex; gap: 0.5rem; align-items: center; }
         tr.clickable-alarm { cursor: pointer; position: relative; }
@@ -323,6 +340,15 @@
             cursor: pointer;
             accent-color: var(--success);
             vertical-align: middle;
+        }
+        .activate-check input[type="checkbox"]:not(:checked) {
+            background-color: #9ca3af !important;
+            border-color: #9ca3af !important;
+            color: #9ca3af !important;
+            -webkit-appearance: none;
+            -moz-appearance: none;
+            appearance: none;
+            border: 2px solid #9ca3af !important;
         }
 
         /* ── Modal ──────────────────────────────────────────── */
