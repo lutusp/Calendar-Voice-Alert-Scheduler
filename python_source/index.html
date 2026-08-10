@@ -223,7 +223,6 @@
             background: var(--surface);
             border-radius: var(--radius);
             box-shadow: var(--shadow);
-            overflow: hidden;
         }
         table {
             width: 100%;
@@ -307,6 +306,31 @@
         /* ── Activate checkbox ──────────────────────────────── */
         .activate-check {
             display: inline-block;
+            cursor: pointer;
+        }
+        td:nth-child(8) {
+            position: relative;
+            overflow: visible;
+        }
+        td:nth-child(8):hover .cell-tooltip {
+            display: block;
+        }
+        .cell-tooltip {
+            display: none;
+            position: absolute;
+            top: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--surface);
+            color: var(--text-secondary);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: 0.3rem 0.75rem;
+            font-size: 0.75rem;
+            white-space: nowrap;
+            pointer-events: none;
+            box-shadow: var(--shadow);
+            z-index: 100;
         }
         .activate-check input[type="checkbox"] {
             width: 20px;
@@ -1249,6 +1273,7 @@
         var _ttsAudio = null;
         var _currentAlarmId = null;
 
+
         // Enable the Stop button while the browser is playing audio
         // via SpeechSynthesis or the streaming audio element.
         function _setTtsPlaying(playing) {
@@ -1263,6 +1288,8 @@
                 if (row) row.classList.add('active-alarm');
             }
         }
+
+
 
         // Flash notification — brief message at bottom of screen.
         var _flashTimeout = null;
@@ -1475,6 +1502,8 @@
                             <input type="checkbox" ${alarm.enabled ? 'checked' : ''}
                                    onclick="event.stopPropagation()"
                                    onchange="window._toggle(${alarm.id}, this.checked)">
+                        </div>
+                        <div class="cell-tooltip">Enable/disable this alarm</div>
                         </div>
                     </td>
                     <td>
