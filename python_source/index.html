@@ -248,10 +248,16 @@
             overflow: hidden;
             text-overflow: ellipsis;
         }
+        td:nth-child(8) {
+            width: 60px;
+            min-width: 60px;
+            padding-right: 0;
+        }
         td:last-child {
+            width: 120px;
+            min-width: 120px;
+            padding-left: 0;
             position: relative;
-            width: 80px;
-            min-width: 80px;
         }
         td.alarm-name,
         td.alarm-days,
@@ -301,9 +307,6 @@
         /* ── Activate checkbox ──────────────────────────────── */
         .activate-check {
             display: inline-block;
-        }
-        td:nth-child(8) {
-            padding-right: 0.5rem;
         }
         .activate-check input[type="checkbox"] {
             width: 20px;
