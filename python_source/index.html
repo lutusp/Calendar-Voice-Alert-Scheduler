@@ -247,15 +247,11 @@
             overflow: hidden;
             text-overflow: ellipsis;
         }
-        td:nth-child(8) {
-            width: 60px;
-            min-width: 60px;
-            padding-right: 0;
-        }
         td:last-child {
-            width: 120px;
-            min-width: 120px;
+            width: 160px;
+            min-width: 160px;
             padding-left: 0;
+            padding-right: 0;
             position: relative;
         }
         td.alarm-name,
@@ -292,7 +288,7 @@
         .alarm-date { font-variant-numeric: tabular-nums; font-weight: 500; font-size: 0.82rem; }
 
         /* ── Action buttons row ─────────────────────────────── */
-        .alarm-actions { display: flex; gap: 0.2rem; align-items: center; margin-left: auto; }
+        .alarm-actions { display: flex; gap: 0.5rem; align-items: center; }
         tr.clickable-alarm { cursor: pointer; position: relative; }
         tr.clickable-alarm td { cursor: pointer; }
         tr.clickable-alarm:hover td {
@@ -305,32 +301,13 @@
 
         /* ── Activate checkbox ──────────────────────────────── */
         .activate-check {
-            display: inline-block;
+            display: inline-flex;
+            align-items: center;
+        }
+        .activate-check input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
             cursor: pointer;
-        }
-        td:nth-child(8) {
-            position: relative;
-            overflow: visible;
-        }
-        td:nth-child(8):hover .cell-tooltip {
-            display: block;
-        }
-        .cell-tooltip {
-            display: none;
-            position: absolute;
-            top: 100%;
-            left: 50%;
-            transform: translateX(-50%);
-            background: var(--surface);
-            color: var(--text-secondary);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-sm);
-            padding: 0.3rem 0.75rem;
-            font-size: 0.75rem;
-            white-space: nowrap;
-            pointer-events: none;
-            box-shadow: var(--shadow);
-            z-index: 100;
         }
         .activate-check input[type="checkbox"] {
             width: 20px;
@@ -626,7 +603,6 @@
                         <th title="Click here to stop an alarm">Days</th>
                         <th title="Click here to stop an alarm">Repeat</th>
                         <th title="Click here to stop an alarm">Announcement</th>
-                        <th title="Click here to stop an alarm">Activate</th>
                         <th title="Click here to stop an alarm"></th>
                     </tr>
                 </thead>
@@ -1273,6 +1249,35 @@
         var _ttsAudio = null;
         var _currentAlarmId = null;
 
+        // Shared tooltip — appended to body to avoid table overflow clipping
+        var _tooltip = document.createElement('div');
+        _tooltip.style.cssText = 'position:fixed;display:none;background:var(--surface);color:var(--text-secondary);border:1px solid var(--border);border-radius:8px;padding:0.3rem 0.75rem;font-size:0.78rem;white-space:nowrap;pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,0.4);z-index:2000;';
+        document.body.appendChild(_tooltip);
+
+        tbody.addEventListener('mouseover', function(e) {
+            var chk = e.target.closest('.activate-check');
+            if (!chk) return;
+            _tooltip.style.display = 'block';
+            _tooltip.textContent = 'Enable/disable this alarm';
+            var rect = chk.getBoundingClientRect();
+            _tooltip.style.left = (rect.left + rect.width / 2) + 'px';
+            _tooltip.style.top = (rect.bottom + 6) + 'px';
+            _tooltip.style.transform = 'translateX(-50%)';
+        });
+        tbody.addEventListener('mousemove', function(e) {
+            if (_tooltip.style.display !== 'block') return;
+            var chk = e.target.closest('.activate-check');
+            if (!chk) return;
+            var rect = chk.getBoundingClientRect();
+            _tooltip.style.left = (rect.left + rect.width / 2) + 'px';
+        });
+        tbody.addEventListener('mouseout', function(e) {
+            var related = e.relatedTarget;
+            if (!related || !related.closest || !related.closest('.activate-check')) {
+                _tooltip.style.display = 'none';
+            }
+        });
+
 
         // Enable the Stop button while the browser is playing audio
         // via SpeechSynthesis or the streaming audio element.
@@ -1498,16 +1503,12 @@
                     <td class="alarm-days">${repeatText}</td>
                     <td class="alarm-announcement">${escapeHtml(alarm.description) || '—'}</td>
                     <td>
-                        <div class="activate-check">
-                            <input type="checkbox" ${alarm.enabled ? 'checked' : ''}
-                                   onclick="event.stopPropagation()"
-                                   onchange="window._toggle(${alarm.id}, this.checked)">
-                        </div>
-                        <div class="cell-tooltip">Enable/disable this alarm</div>
-                        </div>
-                    </td>
-                    <td>
                         <div class="alarm-actions">
+                            <div class="activate-check">
+                                <input type="checkbox" ${alarm.enabled ? 'checked' : ''}
+                                       onclick="event.stopPropagation()"
+                                       onchange="window._toggle(${alarm.id}, this.checked)">
+                            </div>
                             <button class="btn-icon btn-edit" title="Edit" onclick="event.stopPropagation(); window._edit(${alarm.id})">🖋</button>
                             <button class="btn-icon btn-duplicate" title="Duplicate" onclick="event.stopPropagation(); window._duplicate(${alarm.id})">&#128228;</button>
                             <button class="btn-icon btn-delete" title="Delete" onclick="event.stopPropagation(); window._delete(${alarm.id})">🗑️</button>
@@ -1661,7 +1662,6 @@
         // the checkbox and action-buttons cells are excluded.
         tbody.addEventListener('click', function(e) {
             // Skip clicks on interactive controls
-            if (e.target.closest('.activate-check')) return;
             if (e.target.closest('.alarm-actions')) return;
             if (e.target.closest('button')) return;
             if (e.target.closest('input')) return;
