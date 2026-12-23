@@ -97,7 +97,7 @@ Local Network Issues
 Programming Notes
 
 * First, if for some reason server port 8091 isn't acceptable, change the port number in "server.py", line 35, LISTEN_PORT. Then restart the server.
-* The code for this project was written in Python and relied *very much* on vibe coding (tool: Claude Code). I included the Claude Code project records/archives, so others can add to / modify this project without being obliged to educate Claude before commencing useful work.
+* The code for this project was written in Python and relied *very much* on vibe coding (tool: DSH).
 * I don't buy tokens from Anthropic, instead I run a local system with an RTX 4090 (24GB VRAM) and use llama-server providing content from a number of local LLMs, most especially unsloth/Qwen3.6-35B-A3b-MTP-GGUF, but others as well.
 * One more thing. If you use Ollama instead of llama-server, on a similarly equipped system you won't be able to use the above-described LLM at more than a snail's pace, because of Ollama's notorious waste of resources.
 * Many users report that using llama-server, instead of Ollama, doubles the speed of AI activities. I concur with that.
