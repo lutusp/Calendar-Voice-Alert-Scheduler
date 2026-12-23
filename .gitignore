@@ -7,3 +7,4 @@ calendar_scheduler.desktop
 clock_emoji.png
 *.workspace
 **/__pycache__/
+*~lock*
