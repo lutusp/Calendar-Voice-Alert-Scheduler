@@ -1,4 +1,7 @@
 <h1><center>Calendar Alert Scheduler</center></h1>
+
+Note: Much detail and debugging work on this project is being carried out by [DSH](https://www.deepseek.com/en/harness/). This was originally a task assigned to Claude, but after Claude began to refuse instructions without justification, I purged it from this and all other projects.
+
 This is an event database, Web server, and scheduler / alert notification tool using high quality voice synthesis:
 
 * A local-network Web server shows a table of appointments/alerts.
