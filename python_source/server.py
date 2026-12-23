@@ -11,13 +11,14 @@ import logging
 import socketserver
 import threading
 import time
+import urllib.parse
 import urllib.request
 import uuid
-import urllib.parse
+from collections.abc import Callable
 from datetime import datetime
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Optional, Callable
+from typing import Optional
 
 from database import Database
 
@@ -48,7 +49,7 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
 
     # Browser presence tracking — unique tokens, not request counts
     _browser_lock: threading.RLock = threading.RLock()
-    _browser_tokens: dict = {}  # token -> last_seen timestamp
+    _browser_tokens: dict = {}  # token -> last_seen timestamp  # noqa: RUF012
 
     def log_message(self, format, *args):
         """Suppress default stderr logging; use module logger instead."""
@@ -328,10 +329,20 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
         if alarm_type == "timer":
             enabled = False
 
+        # For non-timer alarms, if no time is provided, set it to one minute from now
+        if alarm_type != "timer" and not data.get("time"):
+            from datetime import datetime, timedelta
+            now = datetime.now()
+            future_time = now + timedelta(minutes=1)
+            default_time = future_time.strftime("%H:%M:%S")
+            logger.info(f"No time provided, setting default to {default_time} (1 minute from now)")
+        else:
+            default_time = data.get("time", "08:00:00") if alarm_type != "timer" else "00:00:00"
+
         alarm_id = self.db.create_alarm(
             name=data.get("name", "Untitled"),
             alarm_type=alarm_type,
-            time=data.get("time", "08:00:00") if alarm_type != "timer" else "00:00:00",
+            time=default_time,
             description=data.get("description", ""),
             alarm_date=alarm_date,
             days_of_week=data.get("days_of_week", ""),

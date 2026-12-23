@@ -1158,11 +1158,25 @@
         }
 
         function resetOnceDate() {
-            var tomorrow = new Date();
-            tomorrow.setDate(tomorrow.getDate() + 1);
-            alarmYearInput.value = tomorrow.getFullYear();
-            alarmMonthInput.value = tomorrow.getMonth() + 1;
-            alarmDayInput.value = tomorrow.getDate();
+            // Set date to today (not tomorrow) so the alarm can fire soon
+            var now = new Date();
+            alarmYearInput.value = now.getFullYear();
+            alarmMonthInput.value = now.getMonth() + 1;
+            alarmDayInput.value = now.getDate();
+        }
+
+        function setDefaultTime() {
+            // Pre-fill the time inputs with current time + 1 minute so a
+            // newly created alarm fires soon by default.  If that rolls
+            // past midnight, use 23:59 today rather than a past time.
+            var now = new Date();
+            var t = new Date(now.getTime() + 60 * 1000);
+            if (t.getDate() !== now.getDate()) {
+                t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 0);
+            }
+            alarmHourInput.value = String(t.getHours()).padStart(2, '0');
+            alarmMinuteInput.value = String(t.getMinutes()).padStart(2, '0');
+            alarmSecondInput.value = '00';
         }
 
         $('#btnAdd').addEventListener('click', () => {
@@ -1170,9 +1184,7 @@
             editIdInput.value = '';
             alarmNameInput.value = '';
             alarmTypeSelect.value = 'daily';
-            alarmHourInput.value = '08';
-            alarmMinuteInput.value = '00';
-            alarmSecondInput.value = '00';
+            setDefaultTime();
             resetOnceDate();
             alarmRepeatInput.value = '5';
             alarmDescInput.value = '';

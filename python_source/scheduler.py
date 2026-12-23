@@ -13,10 +13,11 @@ Alarm types:
 
 import logging
 import threading
-from datetime import datetime, time as dt_time
-from typing import Callable, Optional
+from collections.abc import Callable
+from datetime import datetime
+from datetime import time as dt_time
 
-from database import Database, AlarmType
+from database import AlarmType, Database
 
 logger = logging.getLogger(__name__)
 
@@ -56,9 +57,9 @@ class AlarmScheduler:
         db: Database,
         on_alarm_fired: Callable[[dict], None],
         check_interval: int = CHECK_INTERVAL,
-        has_active_browser: Optional[Callable[[], bool]] = None,
-        sse_push: Optional[Callable[[str], None]] = None,
-        desktop_speak: Optional[Callable[[str], None]] = None,
+        has_active_browser: Callable[[], bool] | None = None,
+        sse_push: Callable[[str], None] | None = None,
+        desktop_speak: Callable[[str], None] | None = None,
     ):
         # sse_push signature: (text, alarm_id=None, alarm_type=None)
         # The Callable type is intentionally loose since the server adds
@@ -69,9 +70,9 @@ class AlarmScheduler:
         self.has_active_browser = has_active_browser
         self.sse_push = sse_push
         self.desktop_speak = desktop_speak
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
-        self._midnight_check_time: Optional[datetime] = None
+        self._midnight_check_time: datetime | None = None
 
     def start(self) -> None:
         """Start the scheduler background thread."""
@@ -105,7 +106,7 @@ class AlarmScheduler:
         lifecycle.
         """
         now = datetime.now()
-        if now.hour == 0 and now.minute == 0 and now.second == 1:
+        if now.hour == 0 and now.minute == 0 and now.second == 1:  # noqa: SIM102
             if self._midnight_check_time != now:
                 self._midnight_check_time = now
                 with self.db._get_connection() as conn:
@@ -273,7 +274,7 @@ class AlarmScheduler:
                 has_browser = (
                     self.has_active_browser() if self.has_active_browser else False
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001
                 has_browser = False
             if not has_browser:
                 self.desktop_speak(message)
@@ -303,7 +304,6 @@ class AlarmScheduler:
                 "WHERE id = ?",
                 (alarm_id,),
             )
-            conn.commit()
 
     # ── Timer alarm logic ─────────────────────────────────────
 

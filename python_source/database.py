@@ -2,12 +2,14 @@
 Database module for the alarm/calendar application.
 
 Manages SQLite3 storage for alarm definitions and program settings.
-All tables use WAL mode for concurrent read/write access.
+All tables use standard journaling mode (no WAL) for simplicity and
+compatibility with backup/restore operations.
 """
 
 import logging
 import sqlite3
 import os
+import threading
 from enum import Enum
 from pathlib import Path
 from typing import Optional
@@ -29,23 +31,80 @@ class AlarmType(Enum):
     TIMER = "timer"
 
 
+class _NonClosingConnection:
+    """Wrapper around sqlite3.Connection that commits/rollbacks on
+    context-manager exit but does NOT close the underlying connection.
+
+    This allows thread-local connection reuse: the ``with`` blocks
+    throughout the codebase get automatic commit/rollback semantics
+    without closing the shared connection.
+    """
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+
+    def __enter__(self):
+        return self._conn
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if exc_type is None:
+            self._conn.commit()
+        else:
+            self._conn.rollback()
+        # Do NOT close — the connection is thread-local and reused
+        return False
+
+    # Proxy all other attributes to the underlying connection
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
 class Database:
     """SQLite3 database handler for alarms and settings.
 
-    Uses WAL journal mode for better concurrent access.
+    Uses standard journaling mode (no WAL) for simplicity and
+    compatibility with backup/restore operations.
     Provides CRUD operations for alarm definitions and key-value settings.
+
+    Uses thread-local connection caching to avoid the file-descriptor
+    exhaustion that occurs when the scheduler thread opens and closes
+    a new connection every second.  Each thread gets its own persistent
+    connection, which is reused across calls.
     """
 
     def __init__(self, db_path: Optional[Path] = None):
         self.db_path = db_path or DB_PATH
+        self._local = threading.local()
         self._init_tables()
 
     def _get_connection(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
-        conn.execute("PRAGMA journal_mode=WAL")
+        """Return a thread-local database connection, creating it if needed.
+
+        Reuses the existing connection for the current thread instead of
+        opening a new one each time.  This prevents file-descriptor
+        exhaustion in long-running threads like the alarm scheduler,
+        which previously opened and closed a connection every second.
+
+        The returned connection is wrapped so that ``with`` blocks
+        commit/rollback but do NOT close the underlying connection.
+        """
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            # Verify the connection is still usable
+            try:
+                conn.execute("SELECT 1")
+                return _NonClosingConnection(conn)
+            except sqlite3.ProgrammingError:
+                # Connection was closed externally — create a new one
+                self._local.conn = None
+
+        conn = sqlite3.connect(str(self.db_path), timeout=10)
         conn.execute("PRAGMA foreign_keys=ON")
         conn.row_factory = sqlite3.Row
-        return conn
+        self._local.conn = conn
+        return _NonClosingConnection(conn)
+    
+
 
     def _init_tables(self) -> None:
         """Create tables if they don't exist, and migrate old schemas."""

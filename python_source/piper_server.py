@@ -16,13 +16,12 @@ import logging
 import threading
 import urllib.request
 from pathlib import Path
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
 # ── Global state ──────────────────────────────────────────────────
 
-_piper_thread: Optional[threading.Thread] = None
+_piper_thread: threading.Thread | None = None
 _piper_stop_event: threading.Event = None
 _piper_port: int = 5002
 _piper_base_url: str = ""
@@ -39,13 +38,13 @@ def _default_model_path() -> str:
     return str(model_path)
 
 
-def synthesize(text: str) -> Optional[bytes]:
+def synthesize(text: str) -> bytes | None:
     """Synthesize text via the Piper HTTP server. Returns WAV bytes, or None on failure.
 
     Calls POST / with JSON {"text": "..."}, receives WAV response.
     Piper is thread-safe — no locking needed.
     """
-    global _piper_base_url
+    global _piper_base_url  # noqa: PLW0602
     if not _piper_base_url:
         logger.warning(
             "Piper server not initialized; skipping synthesis: %s", text[:50]
@@ -69,7 +68,7 @@ def synthesize(text: str) -> Optional[bytes]:
             "Piper: synthesized %d chars → %d WAV bytes", len(text), len(wav_data)
         )
         return wav_data
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.error("Piper synthesize failed: %s", exc)
         return None
 
@@ -79,18 +78,18 @@ def _piper_server_main(
 ) -> None:
     """Run the Piper HTTP server in this thread."""
     global _piper_stop_event
-    import sys
     import time
 
     _piper_stop_event = threading.Event()
     _piper_ready_event = ready_event  # share with start_piper_server
 
     try:
-        from flask import Flask
-        from piper import PiperVoice, SynthesisConfig
-        from pathlib import Path
         import io as pyio
         import wave as pywave
+        from pathlib import Path
+
+        from flask import Flask
+        from piper_tts import PiperVoice, SynthesisConfig
 
         model = Path(model_path)
         logger.info("Piper loading model: %s", model_path)
@@ -109,7 +108,7 @@ def _piper_server_main(
                 from flask import abort
                 abort(400, "No text provided")
             with pyio.BytesIO() as wav_io:
-                wav_file = pywave.open(wav_io, "wb")
+                wav_file = pywave.open(wav_io, "wb")  # noqa: SIM115
                 with wav_file:
                     params_set = False
                     for audio_chunk in voice.synthesize(text, SynthesisConfig()):
@@ -123,7 +122,23 @@ def _piper_server_main(
 
         from werkzeug.serving import make_server
 
-        httpd = make_server("0.0.0.0", port, app)
+        # Retry logic for port binding
+        max_retries = 3
+        for retry in range(max_retries):
+            try:
+                httpd = make_server("0.0.0.0", port, app)
+                break
+            except OSError as e:
+                if "Address already in use" in str(e):
+                    logger.warning(f"Port {port} still in use, retry {retry + 1}/{max_retries}...")
+                    if retry < max_retries - 1:
+                        time.sleep(2)  # Wait 2 seconds between retries
+                        continue
+                    else:
+                        logger.error(f"Failed to bind to port {port} after {max_retries} attempts")
+                        raise
+                else:
+                    raise
         server_thread = threading.Thread(
             target=httpd.serve_forever,
             daemon=True,
@@ -149,7 +164,7 @@ def _piper_server_main(
         _piper_ready_event.set()  # Prevent infinite wait in start_piper_server
 
 
-def start_piper_server(port: int = 5002, model_path: Optional[str] = None) -> bool:
+def start_piper_server(port: int = 5002, model_path: str | None = None) -> bool:
     """Start the Piper TTS HTTP server in a background thread.
 
     Args:
@@ -208,7 +223,7 @@ def start_piper_server(port: int = 5002, model_path: Optional[str] = None) -> bo
                 _initialized = True
                 logger.info("Piper server ready on port %d", port)
                 return True
-        except Exception:
+        except Exception:  # noqa: BLE001
             logger.warning("Smoke test failed after make_server succeeded, retrying...")
 
     logger.error("Piper server failed to start on port %d", port)
@@ -217,7 +232,7 @@ def start_piper_server(port: int = 5002, model_path: Optional[str] = None) -> bo
 
 def stop_piper_server() -> None:
     """Stop the Piper TTS HTTP server."""
-    global _piper_stop_event, _initialized
+    global _piper_stop_event, _initialized  # noqa: PLW0602
     if _piper_stop_event is not None:
         _piper_stop_event.set()
     if _piper_thread and _piper_thread.is_alive():

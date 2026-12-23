@@ -9,14 +9,16 @@ Usage:
 """
 
 import logging
+import os
+import signal
 import sys
 
 from database import Database
-from server import AlarmHTTPServer
-from scheduler import AlarmScheduler
-from piper_tts import start_piper_server, stop_piper_server
 from desktop_audio import speak as desktop_speak
 from kill_port import kill_port
+from piper_server import start_piper_server, stop_piper_server
+from scheduler import AlarmScheduler
+from server import AlarmHTTPServer
 
 # ── Logging ────────────────────────────────────────────────────────
 
@@ -51,6 +53,10 @@ def main():
     kill_port(PIPER_PORT)
     logger.info("Checking for stale processes on port %d (HTTP server)...", HTTP_PORT)
     kill_port(HTTP_PORT)
+    
+    # Delay to ensure ports are fully released
+    import time
+    time.sleep(2)  # Wait 2 seconds for ports to be released
 
     # Initialize Piper TTS server
     logger.info("Starting Piper TTS server on port %d...", PIPER_PORT)
@@ -77,15 +83,38 @@ def main():
     # Start scheduler (runs in background thread)
     scheduler.start()
 
+    def _shutdown(signum=None, frame=None):
+        """Clean shutdown: stop scheduler, HTTP server, and Piper server,
+        then exit so the OS releases ports 5002/8091 immediately."""
+        logger.info("Shutting down...")
+        try:
+            scheduler.stop()
+        except Exception:
+            logger.exception("Error stopping scheduler")
+        try:
+            server.stop()
+        except Exception:
+            logger.exception("Error stopping HTTP server")
+        try:
+            stop_piper_server()
+        except Exception:
+            logger.exception("Error stopping Piper server")
+        logger.info("Goodbye.")
+        # os._exit guarantees process termination even if a non-daemon
+        # thread is stuck — this is what releases the ports for the
+        # next launch.  (Skips atexit handlers and buffer flushing;
+        # logging already flushed to stdout above.)
+        os._exit(0)
+
+    # SIGTERM (e.g. `kill <pid>`) must shut down cleanly too, otherwise
+    # the process survives and keeps holding ports 5002/8091.
+    signal.signal(signal.SIGTERM, _shutdown)
+
     try:
         # Start server (blocks until KeyboardInterrupt)
         server.start()
     except KeyboardInterrupt:
-        logger.info("Shutting down...")
-        scheduler.stop()
-        server.stop()
-        stop_piper_server()
-        logger.info("Goodbye.")
+        _shutdown()
 
 
 if __name__ == "__main__":

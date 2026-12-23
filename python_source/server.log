@@ -1,0 +1,47 @@
+2026-12-23 11:51:52,725 [INFO] __main__: Starting Alarm Calendar application...
+2026-12-23 11:51:52,725 [INFO] __main__: Checking for stale processes on port 5002 (Piper)...
+2026-12-23 11:51:52,811 [INFO] kill_port: Port 5002: no processes found (attempt 1/2)
+2026-12-23 11:51:52,811 [INFO] __main__: Checking for stale processes on port 8091 (HTTP server)...
+2026-12-23 11:51:52,884 [INFO] kill_port: Port 8091: no processes found (attempt 1/2)
+2026-12-23 11:51:54,884 [INFO] __main__: Starting Piper TTS server on port 5002...
+2026-12-23 11:51:55,004 [INFO] piper_server: Piper loading model: /netbackup/data/OpenCode_VSCode_projects/calendar_scheduler_webpage_version/python_source/piper_voices/amy/en_US-amy-medium.onnx
+2026-12-23 11:51:55,267 [INFO] piper_server: Piper model loaded successfully
+2026-12-23 11:51:55,771 [INFO] piper_server: Piper HTTP server running on port 5002 (model=/netbackup/data/OpenCode_VSCode_projects/calendar_scheduler_webpage_version/python_source/piper_voices/amy/en_US-amy-medium.onnx)
+2026-12-23 11:51:56,298 [INFO] werkzeug: 127.0.0.1 - - [23/Dec/2026 11:51:56] "POST / HTTP/1.1" 200 -
+2026-12-23 11:51:56,298 [INFO] piper_server: Piper server ready on port 5002
+2026-12-23 11:51:56,299 [INFO] __main__: Database initialized at /home/lutusp/.calendar_scheduler/alarms.db
+2026-12-23 11:51:56,299 [INFO] scheduler: Alarm scheduler started (interval=1s)
+2026-12-23 11:51:56,299 [INFO] server: Web server starting at http://0.0.0.0:8091
+
+  Calendar Scheduler is running at:
+    http://localhost:8091
+    http://<your-local-IP>:8091
+
+  Press Ctrl+C to stop.
+
+2026-12-23 11:51:57,653 [INFO] server: SSE client connecting from 127.0.0.1
+2026-12-23 11:51:57,653 [INFO] server: SSE clients now: 1
+2026-12-23 11:51:58,667 [INFO] werkzeug: 127.0.0.1 - - [23/Dec/2026 11:51:58] "POST / HTTP/1.1" 200 -
+2026-12-23 11:51:58,668 [INFO] server: Stream ready: c2db2c49a518 (audio/wav, 62508 bytes)
+2026-12-23 11:51:58,671 [INFO] server: Stream served: c2db2c49a518 (audio/wav, 62508 bytes)
+2026-12-23 11:52:09,768 [INFO] server: UPDATE alarm 39, data keys=['name', 'alarm_type', 'time', 'alarm_date', 'description', 'days_of_week', 'days_of_month', 'delay_seconds', 'repeat_count', 'id'], data={'name': 'new test', 'alarm_type': 'once', 'time': '11:50:21', 'alarm_date': '2026-12-23', 'description': 'This is a new test message', 'days_of_week': '', 'days_of_month': '', 'delay_seconds': 0, 'repeat_count': 5, 'id': 39}
+2026-12-23 11:52:47,513 [INFO] server: UPDATE alarm 39, data keys=['name', 'alarm_type', 'time', 'alarm_date', 'description', 'days_of_week', 'days_of_month', 'delay_seconds', 'repeat_count', 'id'], data={'name': 'new test', 'alarm_type': 'once', 'time': '11:59:15', 'alarm_date': '2026-12-23', 'description': 'This is a new test message', 'days_of_week': '', 'days_of_month': '', 'delay_seconds': 0, 'repeat_count': 5, 'id': 39}
+2026-12-23 11:53:00,820 [INFO] server: UPDATE alarm 39, data keys=['name', 'alarm_type', 'time', 'alarm_date', 'description', 'days_of_week', 'days_of_month', 'delay_seconds', 'repeat_count', 'id'], data={'name': 'new test', 'alarm_type': 'once', 'time': '11:53:15', 'alarm_date': '2026-12-23', 'description': 'This is a new test message', 'days_of_week': '', 'days_of_month': '', 'delay_seconds': 0, 'repeat_count': 5, 'id': 39}
+2026-12-23 11:53:13,384 [INFO] scheduler: Alarm fired: new test at 2026-12-23 11:53:13 (id=39, repeat 1/5)
+2026-12-23 11:53:13,384 [INFO] __main__: >>> ALARM FIRED: new test <<<
+2026-12-23 11:53:13,384 [INFO] server: SSE push: 1 alive, 0 dead
+2026-12-23 11:53:13,430 [INFO] werkzeug: 127.0.0.1 - - [23/Dec/2026 11:53:13] "POST / HTTP/1.1" 200 -
+2026-12-23 11:53:13,430 [INFO] server: Stream ready: 31d7a5891785 (audio/wav, 82988 bytes)
+2026-12-23 11:53:13,434 [INFO] server: Stream served: 31d7a5891785 (audio/wav, 82988 bytes)
+2026-12-23 11:53:15,285 [INFO] server: TTS stop requested
+2026-12-23 11:53:15,297 [INFO] server: Exhausted repeat counts for all enabled alarms
+2026-12-23 11:53:23,342 [INFO] server: SSE client connecting from 127.0.0.1
+2026-12-23 11:53:23,342 [INFO] server: SSE clients now: 2
+2026-12-23 11:53:23,382 [INFO] werkzeug: 127.0.0.1 - - [23/Dec/2026 11:53:23] "POST / HTTP/1.1" 200 -
+2026-12-23 11:53:23,382 [INFO] server: Stream ready: 12d5d1bf834e (audio/wav, 82476 bytes)
+2026-12-23 11:53:23,385 [INFO] server: Stream served: 12d5d1bf834e (audio/wav, 82476 bytes)
+2026-12-23 11:53:23,866 [INFO] werkzeug: 127.0.0.1 - - [23/Dec/2026 11:53:23] "POST / HTTP/1.1" 200 -
+2026-12-23 11:53:23,867 [INFO] server: Stream ready: bfa64f43fccf (audio/wav, 65580 bytes)
+2026-12-23 11:53:23,869 [INFO] server: Stream served: bfa64f43fccf (audio/wav, 65580 bytes)
+2026-12-23 11:53:42,683 [INFO] server: SSE handler loop ending for 127.0.0.1
+2026-12-23 11:53:42,683 [INFO] server: SSE client disconnected from 127.0.0.1, clients now: 1
