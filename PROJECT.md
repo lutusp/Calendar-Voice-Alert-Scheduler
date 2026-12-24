@@ -7,11 +7,12 @@ A local web-server-based alarm/calendar app written in Python that emits voice a
 ```
 calendar\_scheduler\_webpage\_version/  
 ├── python\_source/           \# All Python code and web UI  
-│   ├── main.py              \# Entry point — wires server + scheduler + Piper TTS  
-│   ├── database.py          \# SQLite3 schema + CRUD  
-│   ├── scheduler.py         \# Background alarm-checking thread  
-│   ├── server.py            \# HTTP server (stdlib http.server, port 8091)  
-│   ├── piper\_tts.py         \# Piper TTS HTTP server wrapper (port 5002)  
+│   ├── main.py              \# Entry point — wires server + scheduler + cache + Piper TTS  
+│   ├── database.py          \# SQLite3 schema + CRUD (persistent data only)  
+│   ├── alarm\_cache.py       \# In-memory cache mediating all DB access  
+│   ├── scheduler.py         \# Background alarm-checking thread (uses cache)  
+│   ├── server.py            \# HTTP server (stdlib http.server, port 8091; uses cache)  
+│   ├── piper\_server.py      \# Piper TTS HTTP server wrapper (port 5002)  
 │   └── index.html           \# Single-page web UI (HTML + CSS + JS)
 ```
 
@@ -48,12 +49,13 @@ The server starts on `http://0.0.0.0:8091` (port 8091). Access from any device o
 
 | Module | Role |
 | - | - |
-| `main.py` | Entry point. Creates `Database`, `AlarmHTTPServer`, `AlarmScheduler`, and starts the Piper TTS server as a background thread. Handles graceful shutdown on Ctrl+C. |
-| `database.py` | `Database` class wrapping SQLite3 (standard journaling mode — no WAL). Three tables: `alarms` (id, name, description, alarm\_type, time, alarm\_date, days\_of\_week, days\_of\_month, repeat\_count, times\_fired, enabled, last\_fired\_datetime, last\_cycle\_start), `settings` (key, value), and `announcements` (id, text, acknowledged). CRUD for alarms; get/set for settings. Auto-migrates old schemas via ALTER TABLE and table rebuild for CHECK constraint fixes. `AlarmType` enum: `DAILY`, `WEEKLY`, `MONTHLY`, `ONCE`, `TIMER`. |
-| `scheduler.py` | `AlarmScheduler` runs a background thread checking every 1s. Fires alarms that match current time/date. Fires at 5-second intervals during the grace window until `repeat\_count` is exhausted. Resets `last\_fired\_datetime` and `last\_cycle\_start` at midnight/toggle. Four alarm types: daily, weekly (day-of-week selection), monthly (day-of-month selection including "last"), and once (single-fire at a specific datetime, auto-disables after cycle). Pushes announcements via SSE to connected browsers. |
-| `piper\_tts.py` | Wraps Piper TTS as an HTTP server on a dedicated port (default 5002). Accepts `POST /` with `\{"text": "..."\}`, returns WAV audio. Thread-safe — Piper handles concurrent requests natively. `start\_piper\_server()` launches the server in a background thread. `synthesize(text)` calls the HTTP endpoint and returns WAV bytes. |
-| `server.py` | `AlarmHTTPServer` wraps `http.server.HTTPServer`. Serves `index.html` on `/` and JSON API on `/api/\*`. Class-level attributes on `AlarmAPIHandler` share `db` and `on\_alarm\_fired` across requests. TTS streams are cached in memory with 60s TTL. |
-| `index.html` | Single-page app with dynamic clock, alarm table, CRUD modal, dark mode toggle, and sound indicator. Uses SSE for instant alarm delivery, POST `/api/tts/stream` for voice synthesis, and GET `/tts\_stream/\<id\>` for audio playback via `\<audio\>` element. |
+| `main.py` | Entry point. Creates `Database`, `AlarmCache`, `AlarmHTTPServer`, `AlarmScheduler`, and starts the Piper TTS server as a background thread. Handles graceful shutdown on Ctrl+C. |
+| `database.py` | `Database` class wrapping SQLite3 (standard journaling mode — no WAL). Two tables: `alarms` (id, name, description, alarm\_type, time, alarm\_date, days\_of\_week, days\_of\_month, repeat\_count, enabled, last\_fired\_datetime, last\_cycle\_start), and `announcements` (id, text, acknowledged). CRUD for alarms; get/set for settings. Auto-migrates old schemas via ALTER TABLE and table rebuild for CHECK constraint fixes. `AlarmType` enum: `DAILY`, `WEEKLY`, `MONTHLY`, `ONCE`, `TIMER`. **Note:** `times\_fired` column removed from schema — now RAM-only via cache. |
+| `alarm\_cache.py` | **NEW.** `AlarmCache` class that loads all alarms from DB once at startup and mediates all DB access. Serves all reads from RAM. Writes to DB only when persistent data changes (create, edit, delete, toggle). Fire tracking (`times\_fired`, timestamps) lives entirely in RAM — no DB writes during alarm firing. Includes dirty checks to skip redundant DB writes, and write-count tracking for monitoring. |
+| `scheduler.py` | `AlarmScheduler` runs a background thread checking every 1s. Uses `AlarmCache` for all reads/writes (no direct DB access). Fires alarms that match current time/date at 5-second intervals during grace window. Resets fire tracking at midnight/toggle. Four alarm types: daily, weekly, monthly, and once (auto-disables after cycle). Pushes announcements via SSE. |
+| `piper\_server.py` | Wraps Piper TTS as an HTTP server on port 5002. Accepts `POST /` with `{"text": "..."}`, returns WAV audio. Thread-safe. `start\_piper\_server()` launches in background thread. `synthesize(text)` calls HTTP endpoint. |
+| `server.py` | `AlarmHTTPServer` wraps `http.server.HTTPServer`. Serves `index.html` on `/` and JSON API on `/api/\*`. Uses `AlarmCache` for all alarm CRUD (no direct DB access for alarms). Class-level attributes share `db`, `cache`, and `on\_alarm\_fired` across requests. TTS streams cached in memory with 60s TTL. |
+| `index.html` | Single-page app with dynamic clock, alarm table, CRUD modal, dark mode toggle, and sound indicator. Uses SSE for instant alarm delivery. Click anywhere to stop alarms (unconditional). Auto-refreshes alarm list every 10 seconds. |
 
 
 ## Alarm Types
@@ -72,17 +74,19 @@ The server starts on `http://0.0.0.0:8091` (port 8091). Access from any device o
 
 - During the grace window (180s / 3 minutes after scheduled time), alarms fire at **5-second intervals** (`REPEAT\_INTERVAL = 5`)
 
-- `last\_fired\_datetime` prevents duplicate firings within the same cycle; cleared at midnight for recurring alarms
+- `times\_fired` is **RAM-only** (managed by `AlarmCache`) — not stored in database. Prevents duplicate firings within the same cycle; cleared at midnight for recurring alarms
 
-- `last\_cycle\_start` tracks the start of a firing cycle for repeat logic
+- `last\_fired\_datetime` and `last\_cycle\_start` are also RAM-only runtime state
 
-- `repeat\_count` limits total firings (0 = unlimited); `times\_fired` tracks progress
+- `repeat\_count` limits total firings (0 = unlimited)
 
-- Toggling an alarm on resets `last\_fired\_datetime`, `last\_cycle\_start`, and `times\_fired` to 0
+- Toggling an alarm on resets fire tracking in RAM via cache
 
-- "Once" alarms auto-disable when their repeat count is exhausted
+- "Once" alarms auto-disable when their repeat count is exhausted (checked outside repeat-interval gate, so works after stop)
 
-- Recurring alarms reset at 00:00:01 (clears `last\_fired\_datetime` and `last\_cycle\_start`)
+- Recurring alarms reset at 00:00:01 (clears fire tracking in RAM)
+
+- **Zero DB writes during normal alarm operation** — database is only touched for create/edit/delete/toggle of persistent data
 
 ## API Endpoints
 
@@ -145,13 +149,17 @@ Settings keys: `dark\_mode`, `tts\_voice\_index`, `check\_interval`.
 
 ## Key Implementation Details
 
-- Server uses class-level attributes on `AlarmAPIHandler` to share `db` and `on\_alarm\_fired` across requests (no subclass per request)
+- **RAM cache architecture**: `AlarmCache` loads all alarms once at startup, serves all reads from RAM, and writes to DB only when persistent data changes. Fire tracking is RAM-only. This eliminates ~99% of database access during normal operation.
+
+- Server uses class-level attributes on `AlarmAPIHandler` to share `db`, `cache`, and `on\_alarm\_fired` across requests (no subclass per request)
 
 - Piper TTS runs as a separate HTTP server (port 5002) — thread-safe, no fallback logic needed
 
 - TTS streams are cached in memory (`\_stream\_cache`) with 60s TTL, stored as `(bytes, "audio/wav")` tuples
 
 - The web page uses SSE for instant alarm delivery and `\<audio\>` element for playback (no SpeechSynthesis API)
+
+- **Click-to-stop**: Any click anywhere on the page (except form controls) stops all alarms unconditionally. First click also activates AudioContext with "Sound enabled" announcement.
 
 - Browser presence is tracked via `\_browser\_tokens` (updated on every browser request including pings) with a 15-second grace window
 

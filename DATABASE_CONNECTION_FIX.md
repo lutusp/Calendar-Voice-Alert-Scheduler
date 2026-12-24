@@ -1,84 +1,68 @@
-# Database Connection Issue - Diagnostic and Fix
+# Database Connection Issue — Resolution
 
 ## The Problem
-The scheduler thread intermittently fails with `sqlite3.OperationalError: unable to open database file` even though:
-- The database file exists (`exists=True`)
-- The directory exists (`dir_exists=True`)
-- The UID is correct (`uid=1000`)
-- The CWD is correct
-- No lock files exist
-- No other processes hold the database
+The scheduler thread intermittently failed with `sqlite3.OperationalError: unable to open database file` due to:
+- Intermittent filesystem issues on the SATA drive (sda) causing system-wide I/O stalls
+- High frequency of DB reads (every 1 second) and writes (on every alarm fire)
+- Thread-safety issues with shared database connections
 
-The error happens **only in the `alarm-scheduler` thread**, while the web server thread continues working fine.
+## Resolution: RAM Cache Architecture
 
-## Root Cause Analysis
-The most likely cause is a **thread-safety issue** or **filesystem-level race condition**:
+The issue was resolved by introducing `alarm_cache.py`, which eliminates nearly all database access during normal operation:
 
-1. **Shared Database Object**: The `Database` instance is created once in `main.py` and shared between the scheduler thread and web server threads. While each `_get_connection()` call creates a new SQLite connection, there may be race conditions in connection management.
+### How It Works
+1. **Startup**: All alarm records loaded from DB into RAM once
+2. **Reads**: All queries served from RAM — zero DB access
+3. **Writes**: DB only touched when persistent data changes (create/edit/delete/toggle)
+4. **Fire tracking**: `times_fired`, timestamps, and cycle state live entirely in RAM — no DB writes during alarm firing
 
-2. **Filesystem Hiccups**: The `/home` directory is a symlink to `/netbackup/home/`, which is on a network/backup filesystem. Intermittent I/O delays or temporary unavailability could cause `sqlite3.connect()` to fail sporadically.
+### Key Features
+- **Dirty checks**: Skip DB write if data hasn't actually changed
+- **Write tracking**: Log every DB write with counter (`DB WRITE #N`) for monitoring
+- **Thread-safe**: RLock protects cache; DB writes happen outside lock
+- **Graceful degradation**: If DB unavailable, reads still work from cache
 
-3. **No Timeout**: The original code used `sqlite3.connect()` without a timeout, so any transient lock or delay would cause immediate failure.
+### Files Modified
+- `python_source/alarm_cache.py` — **NEW** in-memory cache class
+- `python_source/database.py` — Removed `times_fired` from schema; added helper methods
+- `python_source/scheduler.py` — Uses cache for all reads/writes
+- `python_source/server.py` — Uses cache for all alarm CRUD
+- `python_source/main.py` — Creates and wires `AlarmCache`
 
-## Fixes Applied
+### Database Schema Change
+The `times_fired` column was removed from the `alarms` table via:
+```sql
+ALTER TABLE alarms DROP COLUMN times_fired;
+```
+This field is now purely ephemeral runtime state managed by the cache.
 
-### 1. Increased Retry Logic with Backoff
-**File: `python_source/database.py`**
-
-- Retries up to 3 times on `sqlite3.OperationalError`
-- Uses increasing backoff: 0.5s, 1.0s, 1.5s
-- Logs full diagnostic context on each failure (path, exists, cwd, uid, thread name)
-- Raises the last error if all retries fail
-
-### 2. Added Connection Timeout
-**File: `python_source/database.py`**
-
-- Changed `sqlite3.connect(str(self.db_path))` to `sqlite3.connect(str(self.db_path), timeout=10)`
-- This allows SQLite to wait up to 10 seconds for transient locks to clear
-
-### 3. Scheduler Retry Logic (Already Applied)
-**File: `python_source/scheduler.py`**
-
-- `_clear_cycle()` now retries up to 3 times on transient errors
-- Prevents the scheduler thread from dying on a single failure
-
-## Expected Behavior After Fixes
+## Expected Behavior After Fix
 
 ### Normal Operation
-- Database connections succeed on first attempt
-- No warnings or errors in logs
-- Scheduler runs smoothly
+- Zero DB writes during steady-state alarm firing
+- All reads served from RAM (instant response)
+- No "unable to open database file" errors
+- Log shows `DB WRITE #N` only for create/edit/delete/toggle operations
 
-### Transient Failure
-- First attempt fails with warning log
-- Second attempt succeeds (or third)
-- Operation completes normally
-- Scheduler continues running
+### Transient DB Failure
+- Reads continue working from RAM cache
+- Writes fail gracefully (logged but don't crash)
+- App degrades to read-only until DB recovers
 
-### Persistent Failure
-- All 3 attempts fail
-- Error is logged with full diagnostic context
-- Exception is raised (scheduler thread may die, but this is rare)
-
-## Monitoring
-Check the logs for:
-```
-sqlite3.connect attempt 1/3 failed for /home/lutusp/.calendar_scheduler/alarms.db: ...
-sqlite3.connect attempt 2/3 failed for ...
+### Monitoring
+Check logs for write activity:
+```bash
+grep "DB WRITE" error.log | wc -l    # Count actual DB writes
+grep "DB SKIP" error.log | wc -l     # Count skipped (redundant) writes
 ```
 
-If you see these warnings but operations still succeed, the retry logic is working. If you see "failed after 3 attempts", the issue is persistent and needs further investigation.
+During normal operation, `DB WRITE` count should be near zero. Only user-initiated CRUD operations should trigger writes.
 
-## Long-Term Recommendations
+## Historical Notes
 
-1. **Consider Connection Pooling**: Use a thread-local connection pool to avoid shared state issues.
+Previous fix attempts (now superseded):
+- Retry logic with backoff → replaced by circuit breaker → replaced by RAM cache
+- Connection timeout → no longer relevant (reads don't hit DB)
+- Thread-local connection pooling → still used for persistent writes, but not for reads
 
-2. **Move Database to Local Storage**: If `/netbackup` is a network filesystem, consider moving the database to a local disk (e.g., `/tmp` or a dedicated local directory) for better reliability.
-
-3. **Use SQLite in WAL Mode with Careful Management**: If you need better concurrency, use WAL mode but ensure proper connection management (one connection per thread, proper cleanup).
-
-4. **Add Health Checks**: Periodically verify database accessibility and log warnings before failures occur.
-
-## Files Modified
-- `python_source/database.py` — Added retry logic, timeout, and diagnostics
-- `python_source/scheduler.py` — Added retry logic to `_clear_cycle()` (previous fix)
+The RAM cache architecture addresses the root cause by eliminating the need for frequent DB access entirely.

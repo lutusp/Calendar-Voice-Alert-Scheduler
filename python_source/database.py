@@ -70,39 +70,111 @@ class Database:
     exhaustion that occurs when the scheduler thread opens and closes
     a new connection every second.  Each thread gets its own persistent
     connection, which is reused across calls.
+
+    Implements a circuit breaker pattern: after consecutive failures,
+    enters a cooldown period where it stops retrying and raises immediately.
+    This prevents infinite retry loops during sustained filesystem outages
+    while still allowing recovery when the filesystem becomes available again.
     """
+
+    # Circuit breaker settings
+    _FAILURE_THRESHOLD = 3  # Consecutive failures before opening circuit
+    _COOLDOWN_SECONDS = 30  # Wait this long before trying again
 
     def __init__(self, db_path: Optional[Path] = None):
         self.db_path = db_path or DB_PATH
+        self._cleanup_stale_wal_files()
         self._local = threading.local()
+        # Circuit breaker state is shared across threads (global cooldown).
+        # Failure count is tracked per-thread to avoid intermittent resets.
+        self._circuit_open_until = 0.0
+        self._lock = threading.Lock()
         self._init_tables()
+
+    def _cleanup_stale_wal_files(self) -> None:
+        """Remove any leftover WAL and SHM files from previous runs.
+
+        This is a safety precaution: if the database was ever used with
+        WAL mode (or if a backup/restore left stale files), SQLite may
+        fail to open the database because the header says 'wal' but the
+        auxiliary files are missing or inconsistent.  Deleting them at
+        startup forces SQLite to start fresh with the current journal
+        mode.
+        """
+        wal_path = self.db_path.with_suffix(".db-wal")
+        shm_path = self.db_path.with_suffix(".db-shm")
+        for path in (wal_path, shm_path):
+            if path.exists():
+                try:
+                    path.unlink()
+                    logger.info("Removed stale WAL file: %s", path.name)
+                except OSError as e:
+                    logger.warning("Could not remove %s: %s", path.name, e)
 
     def _get_connection(self) -> sqlite3.Connection:
         """Return a thread-local database connection, creating it if needed.
 
         Reuses the existing connection for the current thread instead of
         opening a new one each time.  This prevents file-descriptor
-        exhaustion in long-running threads like the alarm scheduler,
-        which previously opened and closed a connection every second.
+        exhaustion in long-running threads like the alarm scheduler.
+
+        Implements a circuit breaker: after _FAILURE_THRESHOLD consecutive
+        failures, enters cooldown for _COOLDOWN_SECONDS.  During cooldown,
+        raises immediately without retrying.  After cooldown expires, tries
+        once more; if successful, resets the circuit.
 
         The returned connection is wrapped so that ``with`` blocks
         commit/rollback but do NOT close the underlying connection.
         """
+        import time
+
+        # Check global circuit breaker state
+        now = time.monotonic()
+        with self._lock:
+            if now < self._circuit_open_until:
+                remaining = self._circuit_open_until - now
+                raise sqlite3.OperationalError(
+                    f"Database circuit open — cooling down for {remaining:.0f}s more"
+                )
+
         conn = getattr(self._local, "conn", None)
         if conn is not None:
             # Verify the connection is still usable
             try:
                 conn.execute("SELECT 1")
+                # Reset this thread's failure count on success
+                self._local.failure_count = 0
                 return _NonClosingConnection(conn)
             except sqlite3.ProgrammingError:
                 # Connection was closed externally — create a new one
                 self._local.conn = None
 
-        conn = sqlite3.connect(str(self.db_path), timeout=10)
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.row_factory = sqlite3.Row
-        self._local.conn = conn
-        return _NonClosingConnection(conn)
+        # Create new connection (single attempt, no retry loop)
+        try:
+            conn = sqlite3.connect(str(self.db_path), timeout=10)
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.row_factory = sqlite3.Row
+            self._local.conn = conn
+            # Reset this thread's failure count on success
+            self._local.failure_count = 0
+            return _NonClosingConnection(conn)
+        except sqlite3.OperationalError as e:
+            # Track failures per-thread to avoid intermittent resets
+            count = getattr(self._local, "failure_count", 0) + 1
+            self._local.failure_count = count
+            logger.warning(
+                "DB connect failed (%d consecutive failures in this thread): %s",
+                count, e,
+            )
+            # Open global circuit if THIS thread reaches threshold
+            if count >= self._FAILURE_THRESHOLD:
+                with self._lock:
+                    self._circuit_open_until = now + self._COOLDOWN_SECONDS
+                logger.error(
+                    "Circuit breaker OPEN — pausing DB attempts for %ds",
+                    self._COOLDOWN_SECONDS,
+                )
+            raise
     
 
 
@@ -121,7 +193,6 @@ class Database:
                     days_of_month TEXT DEFAULT '',
                     delay_seconds INTEGER NOT NULL DEFAULT 0,
                     repeat_count INTEGER NOT NULL DEFAULT 5,
-                    times_fired INTEGER NOT NULL DEFAULT 0,
                     enabled INTEGER NOT NULL DEFAULT 1,
                     last_fired_datetime TEXT DEFAULT NULL,
                     last_cycle_start TEXT DEFAULT NULL
@@ -137,7 +208,6 @@ class Database:
             # Migrate: add new columns if missing
             for col, default in [
                 ("repeat_count", "1"),
-                ("times_fired", "0"),
                 ("alarm_date", "NULL"),
                 ("last_fired_datetime", "NULL"),
                 ("last_cycle_start", "NULL"),
@@ -191,7 +261,6 @@ class Database:
                             days_of_month TEXT DEFAULT '',
                             delay_seconds INTEGER NOT NULL DEFAULT 0,
                             repeat_count INTEGER NOT NULL DEFAULT 5,
-                            times_fired INTEGER NOT NULL DEFAULT 0,
                             enabled INTEGER NOT NULL DEFAULT 1,
                             last_fired_datetime TEXT DEFAULT NULL,
                             last_cycle_start TEXT DEFAULT NULL
@@ -275,8 +344,8 @@ class Database:
             cursor = conn.execute(
                 """INSERT INTO alarms
                    (name, description, alarm_type, time, alarm_date, days_of_week,
-                    days_of_month, delay_seconds, repeat_count, enabled, times_fired)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                    days_of_month, delay_seconds, repeat_count, enabled)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     name,
                     description,
@@ -328,15 +397,31 @@ class Database:
             return cursor.rowcount > 0
 
     def toggle_alarm(self, alarm_id: int, enabled: bool) -> bool:
-        """Enable or disable an alarm. Also clears last_fired_datetime, last_cycle_start, and times_fired."""
+        """Enable or disable an alarm. Also clears last_fired_datetime and last_cycle_start."""
         with self._get_connection() as conn:
             conn.execute(
                 "UPDATE alarms SET enabled = ?, last_fired_datetime = NULL, "
-                "last_cycle_start = NULL, times_fired = 0 WHERE id = ?",
+                "last_cycle_start = NULL WHERE id = ?",
                 (int(enabled), alarm_id),
             )
             conn.commit()
             return True
+
+    # ── Scheduler state update methods (called by AlarmCache) ───
+
+    def disable_alarm(self, alarm_id: int, current_dt: str) -> None:
+        """Disable an alarm and record the disable time."""
+        with self._get_connection() as conn:
+            conn.execute(
+                "UPDATE alarms SET enabled = 0, last_fired_datetime = ?, "
+                "last_cycle_start = NULL WHERE id = ?",
+                (current_dt, alarm_id),
+            )
+            conn.commit()
+
+    def exhaust_all_repeats(self) -> None:
+        """No-op: times_fired is now RAM-only.  The cache handles this."""
+        pass
 
     def _row_to_dict(self, row: sqlite3.Row) -> dict:
         """Convert a sqlite3.Row to a plain dict with proper types."""

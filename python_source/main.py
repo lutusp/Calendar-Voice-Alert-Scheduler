@@ -12,8 +12,11 @@ import logging
 import os
 import signal
 import sys
+import time
+from pathlib import Path
 
 from database import Database
+from alarm_cache import AlarmCache
 from desktop_audio import speak as desktop_speak
 from kill_port import kill_port
 from piper_server import start_piper_server, stop_piper_server
@@ -34,6 +37,54 @@ logger = logging.getLogger(__name__)
 PIPER_PORT = 5002
 PIPER_MODEL = None  # Defaults to python_source/piper_voices/amy/en_US-amy-medium.onnx
 HTTP_PORT = 8091
+PID_FILE = Path.home() / ".calendar_scheduler" / "main.pid"
+
+
+def _enforce_single_instance() -> None:
+    """Kill any prior instance of this application before starting.
+
+    Uses a PID file to detect and terminate old processes.  This prevents
+    multiple instances from running simultaneously, which can cause database
+    contention and unpredictable behavior.
+    """
+    if PID_FILE.exists():
+        try:
+            old_pid = int(PID_FILE.read_text().strip())
+            # Check if the process is still alive
+            os.kill(old_pid, 0)
+            # Process exists — kill it
+            logger.warning("Killing prior instance (PID %d)", old_pid)
+            os.kill(old_pid, signal.SIGTERM)
+            # Wait up to 5 seconds for clean shutdown
+            for _ in range(50):
+                try:
+                    os.kill(old_pid, 0)
+                    time.sleep(0.1)
+                except OSError:
+                    break
+            else:
+                # Still alive after 5s — force kill
+                logger.warning("Prior instance (PID %d) did not exit, sending SIGKILL", old_pid)
+                os.kill(old_pid, signal.SIGKILL)
+                time.sleep(1)
+        except (ValueError, OSError):
+            # PID file was invalid or process already gone — that's fine
+            pass
+
+    # Write our PID
+    PID_FILE.write_text(str(os.getpid()))
+    logger.info("Single-instance lock acquired (PID %d)", os.getpid())
+
+
+def _cleanup_pid_file(signum=None, frame=None) -> None:
+    """Remove PID file on shutdown."""
+    try:
+        if PID_FILE.exists():
+            pid = int(PID_FILE.read_text().strip())
+            if pid == os.getpid():
+                PID_FILE.unlink()
+    except (ValueError, OSError):
+        pass
 
 
 def _on_alarm_fired(alarm: dict) -> None:
@@ -48,14 +99,22 @@ def main():
     """Start the alarm calendar application."""
     logger.info("Starting Alarm Calendar application...")
 
+    # Enforce single instance — kill any prior process before starting.
+    _enforce_single_instance()
+
     # Kill any prior processes on our ports (cross-platform).
-    logger.info("Checking for stale processes on port %d (Piper)...", PIPER_PORT)
-    kill_port(PIPER_PORT)
-    logger.info("Checking for stale processes on port %d (HTTP server)...", HTTP_PORT)
-    kill_port(HTTP_PORT)
-    
+    # Wrapped in try/except so a failure here doesn't crash the server —
+    # the port-bind retry in piper_server.py and the HTTP server will
+    # handle stale ports as a safety net.
+    try:
+        logger.info("Checking for stale processes on port %d (Piper)...", PIPER_PORT)
+        kill_port(PIPER_PORT)
+        logger.info("Checking for stale processes on port %d (HTTP server)...", HTTP_PORT)
+        kill_port(HTTP_PORT)
+    except Exception as e:
+        logger.warning("Port cleanup failed (non-fatal): %s", e)
+
     # Delay to ensure ports are fully released
-    import time
     time.sleep(2)  # Wait 2 seconds for ports to be released
 
     # Initialize Piper TTS server
@@ -68,12 +127,17 @@ def main():
     db = Database()
     logger.info("Database initialized at %s", db.db_path)
 
+    # Initialize in-memory alarm cache (loads all records from DB once)
+    cache = AlarmCache(db)
+    logger.info("Alarm cache loaded: %d alarms", len(cache.get_all()))
+
     # Initialize server
-    server = AlarmHTTPServer(db=db, on_alarm_fired=_on_alarm_fired)
+    server = AlarmHTTPServer(db=db, cache=cache, on_alarm_fired=_on_alarm_fired)
 
     # Initialize scheduler (wired to server for SSE push and desktop audio)
     scheduler = AlarmScheduler(
         db=db,
+        cache=cache,
         on_alarm_fired=_on_alarm_fired,
         has_active_browser=server.has_active_browser,
         sse_push=server.sse_push,
@@ -87,6 +151,7 @@ def main():
         """Clean shutdown: stop scheduler, HTTP server, and Piper server,
         then exit so the OS releases ports 5002/8091 immediately."""
         logger.info("Shutting down...")
+        _cleanup_pid_file()
         try:
             scheduler.stop()
         except Exception:

@@ -996,7 +996,7 @@
             );
             if (isControl) return;
 
-            // First click: activate AudioContext
+            // First click: activate AudioContext (if not already done)
             if (!soundActivated) {
                 soundActivated = true;
                 try {
@@ -1004,16 +1004,9 @@
                         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
                     }
                     if (audioCtx.state === 'suspended') {
-                        audioCtx.resume().then(function() {
-                            soundIndicator.className = 'sound-indicator can-play';
-                            soundText.textContent = 'Sound Enabled';
-                            sendWebVoice("Sound enabled.");
-                        }).catch(function(e) {
+                        audioCtx.resume().catch(function(e) {
                             console.warn('AudioContext resume failed:', e);
-                            soundIndicator.className = 'sound-indicator can-play';
-                            soundText.textContent = 'Sound Enabled';
                         });
-                        return;
                     }
                     soundIndicator.className = 'sound-indicator can-play';
                     soundText.textContent = 'Sound Enabled';
@@ -1023,13 +1016,10 @@
                     soundIndicator.className = 'sound-indicator can-play';
                     soundText.textContent = 'Sound Enabled';
                 }
-                return;
             }
 
-            // Subsequent clicks: stop sounding alarm (same as Stop button)
-            if (_ttsDraining) {
-                stopAllAlarms();
-            }
+            // Any click stops alarms (unconditionally)
+            stopAllAlarms();
         });
 
         // ── Browser ID helper ──────────────────────────────────
@@ -1093,12 +1083,9 @@
             e.stopPropagation();
         });
 
-        // Clicks on empty space in the toolbar-right area (to the right of
-        // the control buttons) should also stop any playing alarm.
+        // Clicks on empty space in the toolbar-right area should also stop alarms.
         document.querySelector('.toolbar-right').addEventListener('click', (e) => {
-            if (_ttsDraining) {
-                stopAllAlarms();
-            }
+            stopAllAlarms();
         });
 
         // The Stop button state is managed locally by _setTtsPlaying()
@@ -1358,13 +1345,15 @@
         }
 
         // ── Stop all alarms (called by Stop button and click-to-cancel) ──
-        // Returns true if alarms were actually stopped (i.e., something was
-        // playing), false if nothing was playing.  Callers may show a flash
-        // message based on the return value.
+        // Returns true if something was stopped (TTS playing or alarm active),
+        // false if nothing was active.  Callers may show a flash message
+        // based on the return value.
         function stopAllAlarms() {
             var wasPlaying = _ttsDraining;
-            if (!wasPlaying) return false;
-            _log('[TTS] stopAllAlarms called');
+            var hadActiveAlarm = tbody.querySelector('tr.active-alarm') !== null;
+
+            _log('[TTS] stopAllAlarms called (wasPlaying=' + wasPlaying + ', hadActiveAlarm=' + hadActiveAlarm + ')');
+
             // Stop the currently playing audio and discard the rest of the queue.
             if (_ttsAudio) {
                 _ttsAudio.pause();
@@ -1374,6 +1363,13 @@
             _ttsDraining = false;
             _currentAlarmId = null;
             _setTtsPlaying(false);
+
+            // Remove active-alarm visual state from all rows
+            tbody.querySelectorAll('tr.active-alarm').forEach(function(r) {
+                r.classList.remove('active-alarm');
+                r.title = '';
+            });
+
             showFlash('Alarm stopped');
             // Tell the server to exhaust repeat counts for all enabled alarms.
             // This prevents the scheduler from sending more SSE announcements
@@ -1381,6 +1377,7 @@
             fetchWithId('/api/tts/stop', { method: 'POST' }).catch(function(e) {
                 console.error('Stop TTS failed:', e);
             });
+            return true;
         }
 
         async function sendWebVoice(text) {
@@ -1561,6 +1558,16 @@
                         </div>
                     </td>
                 `;
+
+                // Mark alarm as visually active if it's in a firing cycle
+                // (last_cycle_start is set AND repeats are not exhausted).
+                // This allows click-to-stop even when TTS isn't playing.
+                if (alarm.enabled && alarm.last_cycle_start &&
+                    (alarm.times_fired || 0) < (alarm.repeat_count || 9999)) {
+                    tr.classList.add('active-alarm');
+                    tr.title = 'Click to stop this alarm';
+                }
+
                 tbody.appendChild(tr);
             }
         }
@@ -1706,17 +1713,15 @@
         // Delegating on tbody means we don't need to re-attach handlers
         // after each renderTable() call.  Enabled rows are clickable;
         // the checkbox and action-buttons cells are excluded.
+        // Clicking stops the alarm whether or not TTS is currently playing,
+        // as long as the alarm is in an active firing cycle.
         tbody.addEventListener('click', function(e) {
             // Skip clicks on interactive controls
             if (e.target.closest('.alarm-actions')) return;
             if (e.target.closest('button')) return;
             if (e.target.closest('input')) return;
-            // Must be inside an enabled (clickable-alarm) row
-            var row = e.target.closest('tr.clickable-alarm');
-            if (!row) return;
-            if (_ttsDraining) {
-                stopAllAlarms();
-            }
+            // Any click on a row stops alarms
+            stopAllAlarms();
         });
 
 

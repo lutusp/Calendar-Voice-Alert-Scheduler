@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 from database import Database
+from alarm_cache import AlarmCache
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
 
     # Shared state
     db: Database = None
+    cache: AlarmCache = None
     on_alarm_fired: Callable[[dict], None] = None
     server_start_time: str = datetime.now().strftime("%Y-%m-%d %H:%M")
 
@@ -124,32 +126,19 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
                     list(data.keys()),
                     data,
                 )
-                self.db.update_alarm(int(alarm_id), **data)
+                self.cache.update(int(alarm_id), **data)
                 # Reset fire-tracking state whenever an alarm is edited.
-                with self.db._get_connection() as conn:
-                    conn.execute(
-                        "UPDATE alarms SET times_fired = 0, "
-                        "last_fired_datetime = NULL, "
-                        "last_cycle_start = NULL "
-                        "WHERE id = ?",
-                        (alarm_id,),
-                    )
-                    conn.commit()
+                self.cache.clear_cycle(int(alarm_id))
                 # Re-enable "once" alarms that were auto-disabled after
                 # their cycle completed, so reprogramming them works.
-                alarm = self.db.get_alarm(int(alarm_id))
+                alarm = self.cache.get(int(alarm_id))
                 if (
                     alarm
                     and alarm.get("alarm_type") == "once"
                     and not alarm.get("enabled")
                 ):
                     logger.info("Re-enabling once alarm %d (was disabled)", alarm_id)
-                    with self.db._get_connection() as conn2:
-                        conn2.execute(
-                            "UPDATE alarms SET enabled = 1 WHERE id = ?",
-                            (alarm_id,),
-                        )
-                        conn2.commit()
+                    self.cache.toggle(int(alarm_id), True)
                 self._send_json(200, {"status": "updated", "id": int(alarm_id)})
             except ValueError:
                 self._send_error(400, "Invalid alarm ID")
@@ -170,14 +159,10 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
             # messages the browser can't keep up with.  The DB change is
             # temporary — the grace window expires (180 s), then the alarm
             # resets for its next scheduled occurrence.
-            if AlarmAPIHandler.db:
-                with AlarmAPIHandler.db._get_connection() as conn:
-                    conn.execute(
-                        "UPDATE alarms SET times_fired = repeat_count "
-                        "WHERE enabled = 1 AND times_fired < repeat_count"
-                    )
-                    conn.commit()
-                    logger.info("Exhausted repeat counts for all enabled alarms")
+            if AlarmAPIHandler.cache:
+                # Exhaust repeat counts in RAM so the scheduler stops firing.
+                AlarmAPIHandler.cache.exhaust_all_repeats()
+                logger.info("Exhausted repeat counts for all enabled alarms")
         else:
             self._send_error(404, "Not Found")
 
@@ -193,7 +178,7 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
 
         if self.path.startswith("/api/alarms/"):
             alarm_id = self.path.split("/")[-1]
-            self.db.delete_alarm(int(alarm_id))
+            self.cache.delete(int(alarm_id))
             self._send_json(200, {"status": "deleted", "id": int(alarm_id)})
         else:
             self._send_error(404, "Not Found")
@@ -309,7 +294,7 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
 
     def _get_alarms(self):
         self._register_browser(self._extract_browser_id())
-        alarms = self.db.get_all_alarms()
+        alarms = self.cache.get_all()
         self._send_json(200, {"alarms": alarms})
 
     def _create_alarm(self, data):
@@ -339,7 +324,7 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
         else:
             default_time = data.get("time", "08:00:00") if alarm_type != "timer" else "00:00:00"
 
-        alarm_id = self.db.create_alarm(
+        alarm_id = self.cache.create(
             name=data.get("name", "Untitled"),
             alarm_type=alarm_type,
             time=default_time,
@@ -355,47 +340,38 @@ class AlarmAPIHandler(BaseHTTPRequestHandler):
         # the countdown.
         if alarm_type == "timer":
             logger.info("Creating timer alarm %d as disabled (delay=%ds)", alarm_id, delay_seconds)
-            self.db.toggle_alarm(alarm_id, False)
+            self.cache.toggle(alarm_id, False)
         self._send_json(201, {"id": alarm_id, "status": "created"})
 
     def _toggle_alarm(self, data):
         alarm_id = data.get("id")
         enabled = bool(data.get("enabled", True))
         if alarm_id:
-            alarm = self.db.get_alarm(alarm_id)
+            alarm = self.cache.get(alarm_id)
             if alarm and alarm["alarm_type"] == "timer" and enabled:
                 # For timers being re-enabled: reset tracking fields so the
-                # countdown starts fresh.  The user re-enabling a timer means
-                # they want a new countdown, not a resume of a partial one.
+                # countdown starts fresh.
                 logger.info(
                     "Timer %d toggle ON: resetting (lc_start=%s, tf=%d, enabled=%s)",
                     alarm_id, alarm.get("last_cycle_start"),
                     alarm.get("times_fired", 0), alarm.get("enabled"),
                 )
-                with self.db._get_connection() as conn:
-                    conn.execute(
-                        "UPDATE alarms SET enabled = 1, "
-                        "last_fired_datetime = NULL, "
-                        "last_cycle_start = NULL, "
-                        "times_fired = 0 "
-                        "WHERE id = ?",
-                        (alarm_id,),
-                    )
-                    conn.commit()
+                self.cache.toggle(alarm_id, True)
+                self.cache.clear_cycle(alarm_id)
             else:
-                self.db.toggle_alarm(alarm_id, enabled)
+                self.cache.toggle(alarm_id, enabled)
         self._send_json(200, {"status": "toggled", "id": alarm_id})
 
     def _duplicate_alarm(self, alarm_id: int):
         """Duplicate an alarm: copy all fields, set a new name, reset fire state."""
-        alarm = self.db.get_alarm(alarm_id)
+        alarm = self.cache.get(alarm_id)
         if not alarm:
             self._send_error(404, "Alarm not found")
             return
         import copy
 
         new_alarm = copy.deepcopy(alarm)
-        new_id = self.db.create_alarm(
+        new_id = self.cache.create(
             name=new_alarm.get("name", "Untitled") + " (copy)",
             alarm_type=new_alarm.get("alarm_type", "daily"),
             time=new_alarm.get("time", "08:00:00"),
@@ -655,11 +631,13 @@ class AlarmHTTPServer:
     def __init__(
         self,
         db: Database,
+        cache: AlarmCache,
         on_alarm_fired: Callable[[dict], None],
         host: str = LISTEN_HOST,
         port: int = LISTEN_PORT,
     ):
         self.db = db
+        self.cache = cache
         self.on_alarm_fired = on_alarm_fired
         self.host = host
         self.port = port
@@ -684,6 +662,7 @@ class AlarmHTTPServer:
         )
         self._browser_cleanup_thread.start()
         AlarmAPIHandler.db = self.db
+        AlarmAPIHandler.cache = self.cache
         AlarmAPIHandler.on_alarm_fired = self.on_alarm_fired
         AlarmAPIHandler.server_start_time = datetime.now().strftime("%Y-%m-%d %H:%M")
 

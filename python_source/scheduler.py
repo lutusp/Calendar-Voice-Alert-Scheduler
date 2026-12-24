@@ -18,6 +18,7 @@ from datetime import datetime
 from datetime import time as dt_time
 
 from database import AlarmType, Database
+from alarm_cache import AlarmCache
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,7 @@ class AlarmScheduler:
     def __init__(
         self,
         db: Database,
+        cache: AlarmCache,
         on_alarm_fired: Callable[[dict], None],
         check_interval: int = CHECK_INTERVAL,
         has_active_browser: Callable[[], bool] | None = None,
@@ -62,9 +64,8 @@ class AlarmScheduler:
         desktop_speak: Callable[[str], None] | None = None,
     ):
         # sse_push signature: (text, alarm_id=None, alarm_type=None)
-        # The Callable type is intentionally loose since the server adds
-        # optional kwargs beyond the base signature.
         self.db = db
+        self.cache = cache
         self.on_alarm_fired = on_alarm_fired
         self.check_interval = check_interval
         self.has_active_browser = has_active_browser
@@ -93,10 +94,18 @@ class AlarmScheduler:
         logger.info("Alarm scheduler stopped.")
 
     def _run(self) -> None:
-        """Main scheduler loop."""
+        """Main scheduler loop.
+
+        Catches database errors and continues running instead of dying.
+        The circuit breaker in Database._get_connection() handles cooldown;
+        this loop just skips iterations where the DB is unavailable.
+        """
         while not self._stop_event.is_set():
-            self._check_midnight_reset()
-            self._check_alarms()
+            try:
+                self._check_midnight_reset()
+                self._check_alarms()
+            except Exception as e:
+                logger.error("Scheduler iteration failed (will retry next cycle): %s", e)
             self._stop_event.wait(self.check_interval)
 
     def _check_midnight_reset(self) -> None:
@@ -109,13 +118,7 @@ class AlarmScheduler:
         if now.hour == 0 and now.minute == 0 and now.second == 1:  # noqa: SIM102
             if self._midnight_check_time != now:
                 self._midnight_check_time = now
-                with self.db._get_connection() as conn:
-                    conn.execute(
-                        "UPDATE alarms SET last_fired_datetime = NULL, "
-                        "last_cycle_start = NULL, times_fired = 0 "
-                        "WHERE alarm_type NOT IN ('once', 'timer')"
-                    )
-                    conn.commit()
+                self.cache.midnight_reset()
                 logger.info(
                     "Midnight reset: cleared fire tracking for recurring alarms."
                 )
@@ -128,7 +131,7 @@ class AlarmScheduler:
         current_time = now.strftime("%H:%M")
         current_dt = now.strftime("%Y-%m-%d %H:%M:%S")
 
-        alarms = self.db.get_all_alarms()
+        alarms = self.cache.get_all()
         for alarm in alarms:
             if not alarm["enabled"]:
                 continue
@@ -224,11 +227,10 @@ class AlarmScheduler:
         is exhausted.  Fires at most once per scheduler cycle — the next
         check will fire again if the interval has elapsed.
         """
-        # Read fresh state — the passed-in alarm dict may be stale from
-        # the get_all_alarms() call, so its times_fired / last_fired
-        # values could be out of date after a previous _fire in this
-        # same _check_alarms pass.
-        alarm = self.db.get_alarm(alarm["id"])
+        # Read fresh state from cache
+        alarm = self.cache.get(alarm["id"])
+        if not alarm:
+            return
 
         repeat_count = alarm["repeat_count"]
         times_fired = alarm["times_fired"]
@@ -279,15 +281,8 @@ class AlarmScheduler:
             if not has_browser:
                 self.desktop_speak(message)
 
-        with self.db._get_connection() as conn:
-            conn.execute(
-                "UPDATE alarms SET last_fired_datetime = ?, "
-                "last_cycle_start = COALESCE(last_cycle_start, ?), "
-                "times_fired = times_fired + 1 "
-                "WHERE id = ?",
-                (current_dt, current_dt, alarm["id"]),
-            )
-            conn.commit()
+        # Update fire state in DB and RAM via cache
+        self.cache.update_fire_state(alarm["id"], current_dt, current_dt, increment_fired=True)
 
     def _clear_cycle(self, alarm_id: int) -> None:
         """Clear fire-tracking fields so the alarm can fire again next day.
@@ -297,13 +292,7 @@ class AlarmScheduler:
         grace window without firing).  This lets the alarm re-fire if
         its time is changed later.
         """
-        with self.db._get_connection() as conn:
-            conn.execute(
-                "UPDATE alarms SET last_fired_datetime = NULL, "
-                "last_cycle_start = NULL, times_fired = 0 "
-                "WHERE id = ?",
-                (alarm_id,),
-            )
+        self.cache.clear_cycle(alarm_id)
 
     # ── Timer alarm logic ─────────────────────────────────────
 
@@ -321,8 +310,8 @@ class AlarmScheduler:
         if delay <= 0:
             return  # No delay configured
 
-        # Read fresh state to avoid stale values
-        alarm = self.db.get_alarm(alarm["id"])
+        # Read fresh state from cache
+        alarm = self.cache.get(alarm["id"])
         if not alarm or not alarm["enabled"]:
             return
 
@@ -337,12 +326,7 @@ class AlarmScheduler:
 
         # If not yet started (last_cycle_start NULL), record the start
         if not alarm["last_cycle_start"]:
-            with self.db._get_connection() as conn:
-                conn.execute(
-                    "UPDATE alarms SET last_cycle_start = ? WHERE id = ?",
-                    (current_dt, alarm["id"]),
-                )
-                conn.commit()
+            self.cache.set_cycle_start(alarm["id"], current_dt)
             logger.info(
                 "Timer %d: last_cycle_start set (delay=%ds, repeat=%d)",
                 alarm["id"], delay, repeat_count,
@@ -366,7 +350,7 @@ class AlarmScheduler:
             if remaining <= 0:
                 # Read fresh state after _fire may have changed DB values
                 # in a previous check this cycle.
-                alarm = self.db.get_alarm(alarm["id"])
+                alarm = self.cache.get(alarm["id"])
                 if not alarm or not alarm["enabled"]:
                     return
                 times_fired = alarm.get("times_fired", 0) or 0
@@ -410,13 +394,7 @@ class AlarmScheduler:
 
     def _disable_timer_alarm(self, alarm_id: int, current_dt: str) -> None:
         """Disable a timer alarm (cycle complete) and clear tracking."""
-        with self.db._get_connection() as conn:
-            conn.execute(
-                "UPDATE alarms SET enabled = 0, last_fired_datetime = ?, "
-                "last_cycle_start = NULL WHERE id = ?",
-                (current_dt, alarm_id),
-            )
-            conn.commit()
+        self.cache.disable_alarm(alarm_id, current_dt)
         logger.info("Timer alarm disabled (cycle complete): id=%d", alarm_id)
         # Notify browser so the row updates to disabled state
         if self.sse_push:
@@ -456,28 +434,27 @@ class AlarmScheduler:
                 return
             # After first fire, read fresh state — the stale dict still
             # has times_fired=0, which would cause a double-fire below.
-            alarm = self.db.get_alarm(alarm["id"])
+            alarm = self.cache.get(alarm["id"])
 
         # ── Repeat fires: 5-second intervals ───────────────
         repeat_count = alarm["repeat_count"]
         times_fired = alarm["times_fired"]
+
+        # Check if cycle is exhausted (either naturally or via stop)
+        if times_fired >= repeat_count:
+            self._disable_once_alarm(alarm["id"], current_dt)
+            return
 
         if times_fired < repeat_count:
             elapsed = self._seconds_since_last_fire(alarm, now)
             if elapsed >= REPEAT_INTERVAL:
                 self._fire(alarm, current_dt)
                 # Check if we've now exhausted the cycle
-                alarm = self.db.get_alarm(alarm["id"])
+                alarm = self.cache.get(alarm["id"])
                 if alarm["times_fired"] >= repeat_count:
                     self._disable_once_alarm(alarm["id"], current_dt)
 
     def _disable_once_alarm(self, alarm_id: int, current_dt: str) -> None:
         """Disable a "once" alarm and clear its tracking fields."""
-        with self.db._get_connection() as conn:
-            conn.execute(
-                "UPDATE alarms SET enabled = 0, last_fired_datetime = ?, "
-                "last_cycle_start = NULL WHERE id = ?",
-                (current_dt, alarm_id),
-            )
-            conn.commit()
+        self.cache.disable_alarm(alarm_id, current_dt)
         logger.info("Once alarm disabled (cycle complete): id=%d", alarm_id)
