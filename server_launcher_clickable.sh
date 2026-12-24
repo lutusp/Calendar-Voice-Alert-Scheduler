@@ -1,11 +1,14 @@
 #!/bin/bash
 
-# Launch in terminal window:
-path=$(pwd)
-tty -s || [ -n "$1" ] ||  gnome-terminal -- $0 $path
+# Launch in terminal window if not already running in one.
+# When clicked from desktop, this spawns a new terminal and exits.
+if ! tty -s; then
+    gnome-terminal -- "$0" "$@"
+    exit $?
+fi
 
 path=$(dirname "$0")
-cd $path
+cd "$path"
 
 conda deactivate
 
